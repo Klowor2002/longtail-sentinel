@@ -28,7 +28,8 @@ export interface Verdict {
   anchorSignature: string | null; // Solana memo tx signature (devnet in v1)
 }
 
-const STORE_PATH = path.join(process.cwd(), "data", "verdicts.json");
+const STORE_PATH =
+  process.env.SENTINEL_STORE_PATH ?? path.join(process.cwd(), "data", "verdicts.json");
 
 export function verdictHash(v: Omit<Verdict, "id" | "verdictHash" | "anchorSignature">): string {
   const canonical = JSON.stringify({
@@ -55,6 +56,11 @@ export async function loadVerdicts(): Promise<Verdict[]> {
 export async function saveVerdicts(verdicts: Verdict[]): Promise<void> {
   await fs.mkdir(path.dirname(STORE_PATH), { recursive: true });
   await fs.writeFile(STORE_PATH, JSON.stringify(verdicts, null, 2));
+}
+
+export async function findVerdictByPool(poolAddress: string): Promise<Verdict | null> {
+  const all = await loadVerdicts();
+  return all.find((x) => x.poolAddress === poolAddress) ?? null;
 }
 
 export async function upsertVerdict(v: Verdict): Promise<void> {

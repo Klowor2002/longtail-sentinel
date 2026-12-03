@@ -1,0 +1,84 @@
+// Offline unit tests for the scoring rubric — no network, fixed fixtures.
+// Run: npm test
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { scoreToken } from "../src/lib/scorer";
+import type { PoolDetail } from "../src/lib/geckoterminal";
+import type { MintAuthorities } from "../src/lib/solana";
+
+function pool(overrides: Partial<PoolDetail> = {}): PoolDetail {
+  return {
+    poolAddress: "PoolAddr1111111111111111111111111111111111",
+    name: "TEST / SOL",
+    baseTokenAddress: "MintAddr1111111111111111111111111111111111",
+    baseTokenSymbol: "TEST",
+    quoteTokenSymbol: "SOL",
+    createdAt: new Date(Date.now() - 3 * 3600_000).toISOString(), // 3h old — no age points
+    reserveUsd: 250_000,
+    fdvUsd: 1_000_000,
+    priceUsd: 0.01,
+    h24VolumeUsd: 50_000,
+    h24Txns: 400,
+    sourceUrl: "https://www.geckoterminal.com/solana/pools/x",
+    topHoldersSharePct: null,
+    gtTokenUrl: "https://www.geckoterminal.com/solana/pools/x",
+    ...overrides,
+  };
+}
+
+const REVOKED: MintAuthorities = {
+  mintAddress: "MintAddr1111111111111111111111111111111111",
+  mintAuthority: null,
+  freezeAuthority: null,
+  supply: "1000000000",
+  decimals: 9,
+  rpcUrl: "https://api.mainnet-beta.solana.com",
+};
+
+test("deep liquidity + revoked authorities scores LOW and grounded", () => {
+  const r = scoreToken({ pool: pool(), authorities: REVOKED, topHoldersSharePct: null });
+  assert.equal(r.score, 0);
+  assert.equal(r.band, "LOW");
+  assert.equal(r.grounded, true);
+});
+
+test("thin liquidity + live mint/freeze authorities scores HIGH", () => {
+  const live: MintAuthorities = {
+    ...REVOKED,
+    mintAuthority: "Auth111111111111111111111111111111111111111",
+    freezeAuthority: "Auth222222222222222222222222222222222222222",
+  };
+  const r = scoreToken({
+    pool: pool({ reserveUsd: 500, h24VolumeUsd: 100 }),
+    authorities: live,
+    topHoldersSharePct: null,
+  });
+  assert.equal(r.score, 25 + 25 + 20);
+  assert.equal(r.band, "HIGH");
+});
+
+test("missing RPC check marks the score ungrounded, not zero-risk", () => {
+  const r = scoreToken({ pool: pool(), authorities: null, topHoldersSharePct: null });
+  assert.equal(r.grounded, false);
+  assert.ok(r.reasons.some((x) => x.includes("authority check unavailable")));
+});
+
+test("concentrated holders and wash-volume add their points", () => {
+  const r = scoreToken({
+    pool: pool({ reserveUsd: 100_000, h24VolumeUsd: 3_000_000 }),
+    authorities: REVOKED,
+    topHoldersSharePct: 62,
+  });
+  assert.equal(r.score, 15 + 10);
+  assert.equal(r.band, "LOW");
+});
+
+test("brand-new pool gets the age points", () => {
+  const r = scoreToken({
+    pool: pool({ createdAt: new Date(Date.now() - 5 * 60_000).toISOString() }),
+    authorities: REVOKED,
+    topHoldersSharePct: null,
+  });
+  assert.equal(r.score, 5);
+});

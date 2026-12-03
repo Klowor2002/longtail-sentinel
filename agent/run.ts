@@ -12,7 +12,8 @@ import {
 } from "../src/lib/geckoterminal";
 import { checkMintAuthorities } from "../src/lib/solana";
 import { scoreToken } from "../src/lib/scorer";
-import { upsertVerdict, verdictHash, type Verdict } from "../src/lib/store";
+import { findVerdictByPool, upsertVerdict, verdictHash, type Verdict } from "../src/lib/store";
+import { appendDecision } from "../src/lib/decisionlog";
 
 const RPC_URL = process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com";
 const CG_KEY = process.env.COINGECKO_API_KEY ?? "";
@@ -30,15 +31,24 @@ async function runCycle(): Promise<void> {
     pools = await fetchNewSolanaPools(10);
   } catch (err) {
     console.error(`[sentinel] new-pools fetch failed: ${(err as Error).message}`);
+    await appendDecision({
+      ts: new Date().toISOString(),
+      type: "cycle_summary",
+      detail: `cycle aborted: new-pools fetch failed (${(err as Error).message})`,
+    });
     return;
   }
   console.log(`[sentinel] ${pools.length} new pools`);
+  let scoredCount = 0;
+  let skippedCount = 0;
+  let alertCount = 0;
 
   for (const pool of pools) {
     try {
       const detail = await fetchPoolDetail(pool.poolAddress);
       if (!detail.baseTokenAddress) {
         console.log(`[sentinel] skip ${pool.name}: no base token address`);
+        skippedCount++;
         continue;
       }
       let authorities = null;
@@ -76,22 +86,77 @@ async function runCycle(): Promise<void> {
         verdictHash: verdictHash(base),
         anchorSignature: null, // onchain memo anchoring lands 6–8 Dec (devnet)
       };
+      const prev = await findVerdictByPool(detail.poolAddress);
       await upsertVerdict(v);
+      scoredCount++;
+      // Decision log: first verdict, band change, and HIGH alerts are the
+      // auditable trail the dashboard (and the demo) reads back.
+      const logBase = {
+        ts: v.createdAt,
+        poolAddress: v.poolAddress,
+        tokenSymbol: v.tokenSymbol,
+        score: v.score,
+        band: v.band,
+        verdictHash: v.verdictHash,
+      } as const;
+      if (!prev) {
+        await appendDecision({
+          ...logBase,
+          type: "verdict_new",
+          detail: `first verdict for ${v.tokenSymbol}: ${v.score}/100 ${v.band}`,
+        });
+      } else if (prev.band !== v.band) {
+        await appendDecision({
+          ...logBase,
+          type: "band_change",
+          prevBand: prev.band,
+          detail: `${v.tokenSymbol} moved ${prev.band} → ${v.band} (${prev.score} → ${v.score})`,
+        });
+      }
+      if (v.band === "HIGH" && prev?.band !== "HIGH") {
+        alertCount++;
+        await appendDecision({
+          ...logBase,
+          type: "alert_high",
+          detail: `HIGH risk: ${v.tokenSymbol} scored ${v.score}/100 — ${v.reasons[0] ?? "see verdict"}`,
+        });
+      }
       console.log(
         `[sentinel] ${detail.baseTokenSymbol} ${detail.poolAddress.slice(0, 8)}… score ${scored.score} ${scored.band} (grounded=${scored.grounded})`,
       );
     } catch (err) {
+      skippedCount++;
       console.error(`[sentinel] pool ${pool.poolAddress} failed: ${(err as Error).message}`);
     }
   }
+  await appendDecision({
+    ts: new Date().toISOString(),
+    type: "cycle_summary",
+    detail: `cycle complete: ${pools.length} pools seen, ${scoredCount} scored, ${skippedCount} skipped, ${alertCount} new HIGH alerts`,
+  });
   console.log(`[sentinel] cycle done`);
 }
 
+let cycleInFlight = false;
+
+async function guardedCycle(): Promise<void> {
+  if (cycleInFlight) {
+    console.log(`[sentinel] previous cycle still running — skipping this tick`);
+    return;
+  }
+  cycleInFlight = true;
+  try {
+    await runCycle();
+  } finally {
+    cycleInFlight = false;
+  }
+}
+
 async function main(): Promise<void> {
-  await runCycle();
+  await guardedCycle();
   if (WATCH) {
     console.log(`[sentinel] watch mode: next cycle in ${CYCLE_MS / 60000} min`);
-    setInterval(() => void runCycle(), CYCLE_MS);
+    setInterval(() => void guardedCycle(), CYCLE_MS);
   }
 }
 

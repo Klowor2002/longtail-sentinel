@@ -1,4 +1,5 @@
 import { loadVerdicts, type Verdict } from "../src/lib/store";
+import { loadDecisions, type Decision } from "../src/lib/decisionlog";
 
 export const dynamic = "force-dynamic";
 
@@ -8,8 +9,19 @@ const BAND_COLOR: Record<Verdict["band"], string> = {
   LOW: "#3fb950",
 };
 
+const DECISION_LABEL: Record<Decision["type"], string> = {
+  verdict_new: "NEW VERDICT",
+  band_change: "BAND CHANGE",
+  alert_high: "⚠ HIGH ALERT",
+  cycle_summary: "CYCLE",
+};
+
 export default async function Home() {
   const verdicts = await loadVerdicts();
+  const decisions = await loadDecisions(15);
+  const counts: Record<Verdict["band"], number> = { HIGH: 0, MEDIUM: 0, LOW: 0 };
+  for (const v of verdicts) counts[v.band]++;
+  const lastCycle = decisions.find((d) => d.type === "cycle_summary");
   return (
     <main style={{ maxWidth: 960, margin: "0 auto", padding: "32px 20px 64px" }}>
       <header>
@@ -24,6 +36,36 @@ export default async function Home() {
           Solana Long Tail Hackathon, AI Agents track (1–15 Dec 2026)
         </p>
       </header>
+
+      {verdicts.length > 0 && (
+        <section
+          style={{
+            display: "flex",
+            gap: 12,
+            flexWrap: "wrap",
+            marginBottom: 24,
+            fontSize: 14,
+            color: "#c9d1d9",
+          }}
+        >
+          <span style={{ border: "1px solid #30363d", borderRadius: 8, padding: "8px 14px", background: "#161b22" }}>
+            <strong>{verdicts.length}</strong> tokens scored
+          </span>
+          {(Object.keys(counts) as Array<Verdict["band"]>).map((b) => (
+            <span
+              key={b}
+              style={{ border: "1px solid #30363d", borderRadius: 8, padding: "8px 14px", background: "#161b22" }}
+            >
+              <span style={{ color: BAND_COLOR[b], fontWeight: 700 }}>{b}</span>: {counts[b]}
+            </span>
+          ))}
+          {lastCycle && (
+            <span style={{ border: "1px solid #30363d", borderRadius: 8, padding: "8px 14px", background: "#161b22" }}>
+              Last cycle {new Date(lastCycle.ts).toLocaleString()}
+            </span>
+          )}
+        </section>
+      )}
 
       {verdicts.length === 0 && (
         <section
@@ -96,6 +138,45 @@ export default async function Home() {
           </p>
         </article>
       ))}
+
+      {decisions.length > 0 && (
+        <section style={{ marginTop: 40 }}>
+          <h2 style={{ fontSize: 22, margin: "0 0 12px" }}>Decision log</h2>
+          <p style={{ margin: "0 0 16px", color: "#8b949e", fontSize: 13 }}>
+            The agent&apos;s own audit trail — every first verdict, band change and
+            HIGH-risk alert, in the order it decided them.
+          </p>
+          {decisions.map((d, i) => (
+            <div
+              key={`${d.ts}-${i}`}
+              style={{
+                border: "1px solid #30363d",
+                borderRadius: 8,
+                padding: "10px 16px",
+                marginBottom: 8,
+                background: "#161b22",
+                fontSize: 14,
+                color: "#c9d1d9",
+              }}
+            >
+              <span
+                style={{
+                  fontWeight: 700,
+                  fontSize: 12,
+                  color: d.type === "alert_high" ? "#f85149" : "#8b949e",
+                  marginRight: 10,
+                }}
+              >
+                {DECISION_LABEL[d.type]}
+              </span>
+              {d.detail}
+              <span style={{ color: "#8b949e", fontSize: 12 }}>
+                {" "}· {new Date(d.ts).toLocaleString()}
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
 
       <footer style={{ marginTop: 32, fontSize: 12, color: "#8b949e" }}>
         Data by CoinGecko API. Scores are a transparent, rule-based rubric — see
