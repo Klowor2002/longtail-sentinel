@@ -1,0 +1,89 @@
+// Transparent, rule-based rug-risk rubric. Every input is a fetched number,
+// every point is explainable in the verdict — no invented figures, no LLM vibes.
+// Score 0–100 (higher = riskier). Bands: 0–29 LOW, 30–59 MEDIUM, 60+ HIGH.
+
+import type { PoolDetail } from "./geckoterminal";
+import type { MintAuthorities } from "./solana";
+
+export interface ScoreInput {
+  pool: PoolDetail;
+  authorities: MintAuthorities | null; // null = RPC check unavailable (score notes it)
+  topHoldersSharePct: number | null; // top-10 share, null until Pro key lands
+}
+
+export interface ScoreBreakdown {
+  score: number;
+  band: "LOW" | "MEDIUM" | "HIGH";
+  reasons: string[];
+  grounded: boolean; // false if any scored input was missing/unverifiable
+}
+
+export function scoreToken(input: ScoreInput): ScoreBreakdown {
+  const { pool, authorities, topHoldersSharePct } = input;
+  let score = 0;
+  const reasons: string[] = [];
+  let grounded = true;
+
+  // 1. Liquidity — thin pools are the classic rug setup (max 25 pts).
+  if (pool.reserveUsd < 1_000) {
+    score += 25;
+    reasons.push(`Liquidity only $${pool.reserveUsd.toLocaleString()} — below $1k, exit is nearly impossible`);
+  } else if (pool.reserveUsd < 10_000) {
+    score += 15;
+    reasons.push(`Liquidity $${pool.reserveUsd.toLocaleString()} — thin, under $10k`);
+  } else if (pool.reserveUsd < 50_000) {
+    score += 5;
+    reasons.push(`Liquidity $${pool.reserveUsd.toLocaleString()} — modest, under $50k`);
+  }
+
+  // 2. Mint authority live = supply can be inflated (25 pts).
+  if (authorities) {
+    if (authorities.mintAuthority) {
+      score += 25;
+      reasons.push(`Mint authority LIVE (${authorities.mintAuthority.slice(0, 8)}…) — supply can still be minted`);
+    } else {
+      reasons.push("Mint authority revoked — supply is fixed");
+    }
+    // 3. Freeze authority live = balances can be frozen (20 pts).
+    if (authorities.freezeAuthority) {
+      score += 20;
+      reasons.push(`Freeze authority LIVE (${authorities.freezeAuthority.slice(0, 8)}…) — balances can be frozen`);
+    } else {
+      reasons.push("Freeze authority revoked");
+    }
+  } else {
+    grounded = false;
+    reasons.push("Onchain authority check unavailable this cycle — score excludes mint/freeze signals");
+  }
+
+  // 4. Holder concentration (15 pts) — Pro endpoint; skipped honestly until key lands.
+  if (topHoldersSharePct !== null) {
+    if (topHoldersSharePct > 50) {
+      score += 15;
+      reasons.push(`Top-10 holders own ${topHoldersSharePct.toFixed(1)}% — concentrated`);
+    } else if (topHoldersSharePct > 30) {
+      score += 8;
+      reasons.push(`Top-10 holders own ${topHoldersSharePct.toFixed(1)}% — moderately concentrated`);
+    }
+  } else {
+    reasons.push("Holder concentration pending CoinGecko Analyst key (Pro top-holders endpoint)");
+  }
+
+  // 5. Volume vs liquidity — wash-trading smell (10 pts).
+  if (pool.reserveUsd > 0 && pool.h24VolumeUsd > pool.reserveUsd * 20) {
+    score += 10;
+    reasons.push(
+      `24h volume $${pool.h24VolumeUsd.toLocaleString()} is >20x liquidity — possible wash trading`,
+    );
+  }
+
+  // 6. Pool age — minted minutes ago is inherently unverified (5 pts).
+  const ageMin = (Date.now() - new Date(pool.createdAt).getTime()) / 60000;
+  if (ageMin < 60) {
+    score += 5;
+    reasons.push(`Pool created ${Math.max(1, Math.round(ageMin))} min ago — brand new, unverified`);
+  }
+
+  const band = score >= 60 ? "HIGH" : score >= 30 ? "MEDIUM" : "LOW";
+  return { score, band, reasons, grounded };
+}

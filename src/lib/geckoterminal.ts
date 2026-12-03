@@ -1,0 +1,141 @@
+// Keyless data layer — GeckoTerminal public API (no key needed) + CoinGecko
+// public v3 (no key needed). Pro onchain endpoints (top holders, token info,
+// megafilter) switch on once COINGECKO_API_KEY (Analyst plan) is present.
+// Every figure the agent reports keeps its source URL so verdicts stay grounded.
+
+const GT_BASE = "https://api.geckoterminal.com/api/v2";
+const CG_V3_BASE = "https://api.coingecko.com/api/v3";
+const CG_PRO_BASE = "https://pro-api.coingecko.com/api/v3";
+
+export interface NewPool {
+  poolAddress: string;
+  name: string;
+  baseTokenAddress: string;
+  baseTokenSymbol: string;
+  quoteTokenSymbol: string;
+  createdAt: string;
+  reserveUsd: number;
+  fdvUsd: number;
+  priceUsd: number;
+  h24VolumeUsd: number;
+  h24Txns: number;
+  sourceUrl: string;
+}
+
+interface GtPoolAttr {
+  address: string;
+  name: string;
+  base_token_price_usd: string;
+  fdv_usd: string;
+  reserve_in_usd: string;
+  pool_created_at: string;
+  volume_usd: { h24: string };
+  transactions: { h24: { buys: number; sells: number } };
+}
+
+function gtHeaders(): Record<string, string> {
+  return { accept: "application/json", "user-agent": "LongTail-Sentinel/0.1 (hackathon)" };
+}
+
+export async function fetchNewSolanaPools(limit = 20): Promise<NewPool[]> {
+  const res = await fetch(`${GT_BASE}/networks/solana/new_pools?page=1`, { headers: gtHeaders() });
+  if (!res.ok) throw new Error(`GeckoTerminal new_pools HTTP ${res.status}`);
+  const json = (await res.json()) as { data: Array<{ id: string; attributes: GtPoolAttr }> };
+  const pools: NewPool[] = [];
+  for (const row of json.data.slice(0, limit)) {
+    const a = row.attributes;
+    const [baseSymbol, quoteSymbol] = a.name.split(" / ");
+    const parts = row.id.split("_"); // solana_<poolAddress>
+    const poolAddress = parts.slice(1).join("_");
+    pools.push({
+      poolAddress,
+      name: a.name,
+      baseTokenAddress: "", // filled by fetchPoolDetail when needed
+      baseTokenSymbol: baseSymbol ?? "?",
+      quoteTokenSymbol: quoteSymbol ?? "?",
+      createdAt: a.pool_created_at,
+      reserveUsd: Number(a.reserve_in_usd ?? 0),
+      fdvUsd: Number(a.fdv_usd ?? 0),
+      priceUsd: Number(a.base_token_price_usd ?? 0),
+      h24VolumeUsd: Number(a.volume_usd?.h24 ?? 0),
+      h24Txns: (a.transactions?.h24?.buys ?? 0) + (a.transactions?.h24?.sells ?? 0),
+      sourceUrl: `https://www.geckoterminal.com/solana/pools/${poolAddress}`,
+    });
+  }
+  return pools;
+}
+
+export interface PoolDetail extends NewPool {
+  baseTokenAddress: string;
+  topHoldersSharePct: number | null; // null until Pro key (top-holders endpoint) lands
+  gtTokenUrl: string;
+}
+
+export async function fetchPoolDetail(poolAddress: string): Promise<PoolDetail> {
+  const res = await fetch(`${GT_BASE}/networks/solana/pools/${poolAddress}?include=base_token`, {
+    headers: gtHeaders(),
+  });
+  if (!res.ok) throw new Error(`GeckoTerminal pool HTTP ${res.status}`);
+  const json = (await res.json()) as {
+    data: {
+      attributes: GtPoolAttr;
+      relationships?: { base_token?: { data?: { id?: string } } };
+    };
+    included?: Array<{ id: string; attributes: { address: string; symbol: string } }>;
+  };
+  const a = json.data.attributes;
+  // Prefer the relationship id ("solana_<mint>"); `included` is sometimes absent.
+  const relId = json.data.relationships?.base_token?.data?.id ?? "";
+  const base = json.included?.find((i) => i.attributes?.symbol) ?? null;
+  const baseTokenAddress =
+    (relId.startsWith("solana_") ? relId.slice("solana_".length) : relId) ||
+    base?.attributes?.address ||
+    base?.id ||
+    "";
+  const [baseSymbol, quoteSymbol] = a.name.split(" / ");
+  return {
+    poolAddress,
+    name: a.name,
+    baseTokenAddress,
+    baseTokenSymbol: baseSymbol ?? "?",
+    quoteTokenSymbol: quoteSymbol ?? "?",
+    createdAt: a.pool_created_at,
+    reserveUsd: Number(a.reserve_in_usd ?? 0),
+    fdvUsd: Number(a.fdv_usd ?? 0),
+    priceUsd: Number(a.base_token_price_usd ?? 0),
+    h24VolumeUsd: Number(a.volume_usd?.h24 ?? 0),
+    h24Txns: (a.transactions?.h24?.buys ?? 0) + (a.transactions?.h24?.sells ?? 0),
+    sourceUrl: `https://www.geckoterminal.com/solana/pools/${poolAddress}`,
+    topHoldersSharePct: null,
+    gtTokenUrl: `https://www.geckoterminal.com/solana/pools/${poolAddress}`,
+  };
+}
+
+/** CoinGecko Pro onchain top-holders — Analyst-plan endpoint, key required. */
+export async function fetchTopHoldersPro(
+  network: "solana",
+  tokenAddress: string,
+  apiKey: string,
+): Promise<number | null> {
+  const url = `${CG_PRO_BASE}/onchain/networks/${network}/tokens/${tokenAddress}/holders?limit=10`;
+  const res = await fetch(url, { headers: { accept: "application/json", "x-cg-pro-api-key": apiKey } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as { data?: Array<{ attributes?: { percentage?: string } }> };
+  const rows = json.data ?? [];
+  if (!rows.length) return null;
+  return rows.reduce((sum, r) => sum + Number(r.attributes?.percentage ?? 0), 0);
+}
+
+/** Public v3 SOL price (keyless) — used as a sanity cross-check. */
+export async function fetchSolPriceUsd(): Promise<number | null> {
+  try {
+    const res = await fetch(`${CG_V3_BASE}/simple/price?ids=solana&vs_currencies=usd`, {
+      headers: gtHeaders(),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { solana?: { usd?: number } };
+    return json.solana?.usd ?? null;
+  } catch {
+    return null;
+  }
+}
