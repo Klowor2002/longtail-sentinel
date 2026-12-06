@@ -7,7 +7,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { Verdict } from "./store";
 
-export type DecisionType = "verdict_new" | "band_change" | "alert_high" | "cycle_summary";
+export type DecisionType = "verdict_new" | "band_change" | "alert_high" | "cycle_summary" | "anchor" | "anchor_failed";
 
 export interface Decision {
   ts: string;

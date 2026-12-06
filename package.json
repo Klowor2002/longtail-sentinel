@@ -18,6 +18,7 @@
   "scripts": {
     "agent": "tsx agent/run.ts",
     "agent:watch": "tsx agent/run.ts --watch",
+    "anchor:keygen": "tsx scripts/keygen.ts",
     "build": "next build",
     "dev": "next dev",
     "start": "next start",

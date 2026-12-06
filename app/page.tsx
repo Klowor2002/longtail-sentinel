@@ -14,6 +14,8 @@ const DECISION_LABEL: Record<Decision["type"], string> = {
   band_change: "BAND CHANGE",
   alert_high: "⚠ HIGH ALERT",
   cycle_summary: "CYCLE",
+  anchor: "⛓ ANCHORED",
+  anchor_failed: "ANCHOR FAILED",
 };
 
 export default async function Home() {
@@ -128,7 +130,15 @@ export default async function Home() {
             · Verdict hash <code>{v.verdictHash.slice(0, 16)}…</code>
             {v.anchorSignature ? (
               <>
-                {" "}· Anchored onchain: <code>{v.anchorSignature.slice(0, 16)}…</code>
+                {" "}· Anchored onchain:{" "}
+                <a
+                  href={`https://explorer.solana.com/tx/${v.anchorSignature}?cluster=devnet`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: "#58a6ff" }}
+                >
+                  <code>{v.anchorSignature.slice(0, 16)}…</code>
+                </a>
               </>
             ) : (
               <> · Onchain anchoring: pending (devnet, lands 6–8 Dec)</>

@@ -42,7 +42,9 @@ npm install
 npm run agent          # one scoring cycle (prints verdicts)
 npm run agent -- --watch   # every 5 minutes
 npm run dev            # dashboard at http://localhost:3000
-npm test               # offline unit tests (scorer rubric, verdict hash, decision log)
+npm run agent          # one live scoring cycle (source .env first: set -a; . ./.env; set +a)
+npm run anchor:keygen  # generate the devnet-only anchor keypair into .env
+npm test               # offline unit tests (scorer rubric, verdict hash, decision log, memo anchoring)
 ```
 
 Without `COINGECKO_API_KEY` the agent runs on the keyless GeckoTerminal API +
@@ -53,7 +55,7 @@ uses the Pro onchain top-holders endpoint.
 
 - 3 Dec: scaffold + keyless data layer + scorer v1 + dashboard skeleton; decision log + unit tests landed early (append-only JSONL audit trail: first verdicts, band changes, HIGH alerts, cycle summaries — shown on the dashboard and at `/api/decisions`)
 - 4–5 Dec: agent loop, verdict feed, Solana RPC authority checks
-- 6–8 Dec: onchain memo anchoring (devnet)
+- 6–8 Dec: onchain memo anchoring (devnet) — **built 6 Dec, commit b1f4788**: new verdicts and band changes are anchored as Memo-program transactions on devnet (`SENTINEL v1 <verdict hash> <band> <score> <symbol>`); the anchor keypair is a throwaway devnet-only identity generated with `npm run anchor:keygen` (secret written straight into `.env`, never printed, never committed); the dashboard links each anchored verdict to its devnet explorer transaction. Live anchor proof pending a healthy-egress cycle.
 - 9–10 Dec: Analyst key (claim deadline 12 Dec), Pro endpoints, Vercel deploy
 - 13 Dec: demo video (≤3 min), submit-ready freeze
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)

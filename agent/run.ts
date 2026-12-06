@@ -14,6 +14,13 @@ import { checkMintAuthorities } from "../src/lib/solana";
 import { scoreToken } from "../src/lib/scorer";
 import { findVerdictByPool, upsertVerdict, verdictHash, type Verdict } from "../src/lib/store";
 import { appendDecision } from "../src/lib/decisionlog";
+import {
+  DEVNET_RPC_URL,
+  anchorVerdict,
+  ensureAnchorFunds,
+  loadAnchorKeypair,
+} from "../src/lib/memo";
+import { Connection } from "@solana/web3.js";
 
 const RPC_URL = process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com";
 const CG_KEY = process.env.COINGECKO_API_KEY ?? "";
@@ -120,6 +127,43 @@ async function runCycle(): Promise<void> {
           type: "alert_high",
           detail: `HIGH risk: ${v.tokenSymbol} scored ${v.score}/100 — ${v.reasons[0] ?? "see verdict"}`,
         });
+      }
+      // Onchain anchor: new verdicts and band changes get their hash
+      // timestamped on devnet via a Memo tx. Best-effort — a failed anchor
+      // is logged and the verdict stands; it never fails the cycle.
+      const anchorWorthy = !prev || prev.band !== v.band;
+      if (anchorWorthy) {
+        try {
+          const payer = loadAnchorKeypair();
+          if (!payer) {
+            console.log(`[sentinel] anchor skipped for ${v.tokenSymbol}: no ANCHOR_KEYPAIR_BASE64 in .env (run: npm run anchor:keygen)`);
+          } else {
+            const anchorConn = new Connection(
+              process.env.ANCHOR_RPC_URL ?? DEVNET_RPC_URL,
+              "confirmed",
+            );
+            const funds = await ensureAnchorFunds(anchorConn, payer.publicKey);
+            if (funds.airdropped) {
+              console.log(`[sentinel] devnet faucet topped anchor wallet (balance ${funds.balanceLamports} lamports)`);
+            }
+            const sig = await anchorVerdict(anchorConn, payer, v);
+            v.anchorSignature = sig;
+            await upsertVerdict(v);
+            await appendDecision({
+              ...logBase,
+              type: "anchor",
+              detail: `verdict hash anchored on devnet: ${sig} (explorer: https://explorer.solana.com/tx/${sig}?cluster=devnet)`,
+            });
+            console.log(`[sentinel] anchored ${v.tokenSymbol} ${v.verdictHash.slice(0, 12)}… -> ${sig}`);
+          }
+        } catch (err) {
+          await appendDecision({
+            ...logBase,
+            type: "anchor_failed",
+            detail: `anchor failed for ${v.tokenSymbol}: ${(err as Error).message} — verdict kept, retry next cycle`,
+          });
+          console.log(`[sentinel] anchor failed for ${v.tokenSymbol}: ${(err as Error).message}`);
+        }
       }
       console.log(
         `[sentinel] ${detail.baseTokenSymbol} ${detail.poolAddress.slice(0, 8)}… score ${scored.score} ${scored.band} (grounded=${scored.grounded})`,
