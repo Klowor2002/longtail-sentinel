@@ -12,3 +12,4 @@ data/verdicts.json
 # misc
 .DS_Store
 *.log
+data/decisions.jsonl
