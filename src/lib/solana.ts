@@ -21,7 +21,13 @@ export async function checkMintAuthorities(
 ): Promise<MintAuthorities> {
   const connection = new Connection(rpcUrl, "confirmed");
   const mint = new PublicKey(mintAddress);
-  const info = await connection.getAccountInfo(mint);
+  // Hard timeout: a hung RPC must not stall the whole cycle.
+  const info = await Promise.race([
+    connection.getAccountInfo(mint),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`RPC getAccountInfo timed out after 15s: ${rpcUrl}`)), 15_000),
+    ),
+  ]);
   if (!info || info.data.length < MINT_LAYOUT_LEN) {
     throw new Error(`mint account not found or too short: ${mintAddress}`);
   }

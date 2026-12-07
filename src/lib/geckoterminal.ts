@@ -37,8 +37,20 @@ function gtHeaders(): Record<string, string> {
   return { accept: "application/json", "user-agent": "LongTail-Sentinel/0.1 (hackathon)" };
 }
 
+/** fetch with a hard timeout — a hung upstream must never stall the cycle. */
+const FETCH_TIMEOUT_MS = 15_000;
+async function fetchJson(url: string, headers: Record<string, string>): Promise<Response> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, { headers, signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 export async function fetchNewSolanaPools(limit = 20): Promise<NewPool[]> {
-  const res = await fetch(`${GT_BASE}/networks/solana/new_pools?page=1`, { headers: gtHeaders() });
+  const res = await fetchJson(`${GT_BASE}/networks/solana/new_pools?page=1`, gtHeaders());
   if (!res.ok) throw new Error(`GeckoTerminal new_pools HTTP ${res.status}`);
   const json = (await res.json()) as { data: Array<{ id: string; attributes: GtPoolAttr }> };
   const pools: NewPool[] = [];
@@ -72,9 +84,7 @@ export interface PoolDetail extends NewPool {
 }
 
 export async function fetchPoolDetail(poolAddress: string): Promise<PoolDetail> {
-  const res = await fetch(`${GT_BASE}/networks/solana/pools/${poolAddress}?include=base_token`, {
-    headers: gtHeaders(),
-  });
+  const res = await fetchJson(`${GT_BASE}/networks/solana/pools/${poolAddress}?include=base_token`, gtHeaders());
   if (!res.ok) throw new Error(`GeckoTerminal pool HTTP ${res.status}`);
   const json = (await res.json()) as {
     data: {
@@ -118,7 +128,7 @@ export async function fetchTopHoldersPro(
   apiKey: string,
 ): Promise<number | null> {
   const url = `${CG_PRO_BASE}/onchain/networks/${network}/tokens/${tokenAddress}/holders?limit=10`;
-  const res = await fetch(url, { headers: { accept: "application/json", "x-cg-pro-api-key": apiKey } });
+  const res = await fetchJson(url, { accept: "application/json", "x-cg-pro-api-key": apiKey });
   if (!res.ok) return null;
   const json = (await res.json()) as { data?: Array<{ attributes?: { percentage?: string } }> };
   const rows = json.data ?? [];
@@ -129,9 +139,7 @@ export async function fetchTopHoldersPro(
 /** Public v3 SOL price (keyless) — used as a sanity cross-check. */
 export async function fetchSolPriceUsd(): Promise<number | null> {
   try {
-    const res = await fetch(`${CG_V3_BASE}/simple/price?ids=solana&vs_currencies=usd`, {
-      headers: gtHeaders(),
-    });
+    const res = await fetchJson(`${CG_V3_BASE}/simple/price?ids=solana&vs_currencies=usd`, gtHeaders());
     if (!res.ok) return null;
     const json = (await res.json()) as { solana?: { usd?: number } };
     return json.solana?.usd ?? null;

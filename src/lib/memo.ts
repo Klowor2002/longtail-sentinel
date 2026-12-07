@@ -81,5 +81,11 @@ export async function anchorVerdict(
   v: Pick<Verdict, "verdictHash" | "band" | "score" | "tokenSymbol">,
 ): Promise<string> {
   const tx = new Transaction().add(buildAnchorInstruction(v));
-  return sendAndConfirmTransaction(connection, tx, [payer], { commitment: "confirmed" });
+  // Hard timeout: a hung confirmation must not stall the whole cycle.
+  return Promise.race([
+    sendAndConfirmTransaction(connection, tx, [payer], { commitment: "confirmed" }),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("anchor sendAndConfirm timed out after 30s")), 30_000),
+    ),
+  ]);
 }

@@ -49,6 +49,9 @@ async function runCycle(): Promise<void> {
   let scoredCount = 0;
   let skippedCount = 0;
   let alertCount = 0;
+  // Once the devnet faucet refuses (closed / rate-limited), stop hammering it
+  // for the rest of this cycle — every later anchor would fail the same way.
+  let anchorFundingDead = false;
 
   for (const pool of pools) {
     try {
@@ -132,7 +135,7 @@ async function runCycle(): Promise<void> {
       // timestamped on devnet via a Memo tx. Best-effort — a failed anchor
       // is logged and the verdict stands; it never fails the cycle.
       const anchorWorthy = !prev || prev.band !== v.band;
-      if (anchorWorthy) {
+      if (anchorWorthy && !anchorFundingDead) {
         try {
           const payer = loadAnchorKeypair();
           if (!payer) {
@@ -142,7 +145,14 @@ async function runCycle(): Promise<void> {
               process.env.ANCHOR_RPC_URL ?? DEVNET_RPC_URL,
               "confirmed",
             );
-            const funds = await ensureAnchorFunds(anchorConn, payer.publicKey);
+            let funds;
+            try {
+              funds = await ensureAnchorFunds(anchorConn, payer.publicKey);
+            } catch (fundErr) {
+              // Faucet closed / rate-limited: one failure per cycle is enough.
+              anchorFundingDead = true;
+              throw fundErr;
+            }
             if (funds.airdropped) {
               console.log(`[sentinel] devnet faucet topped anchor wallet (balance ${funds.balanceLamports} lamports)`);
             }
