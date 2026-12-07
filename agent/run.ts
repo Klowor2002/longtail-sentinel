@@ -1,14 +1,21 @@
 // LongTail Sentinel — agent loop.
 // One cycle: fetch new Solana pools -> enrich each token -> check onchain
-// authorities -> score -> publish verdict -> (later) anchor hash onchain.
+// authorities -> score -> publish verdict -> anchor hash onchain (devnet).
 // Run once:  npm run agent
 // Watch mode (every 5 min): npm run agent -- --watch
+//
+// Pools are enriched 3-at-a-time: VM egress to CoinGecko/GeckoTerminal/RPC is
+// slow (single requests often take 30s+), so a sequential loop could not
+// finish 10 pools inside one cycle. Each upstream call still has its own
+// hard timeout (see geckoterminal.ts / solana.ts / memo.ts) — a hung pool
+// aborts and is counted as skipped, never stalls the cycle.
 
 import {
   fetchNewSolanaPools,
   fetchPoolDetail,
   fetchTopHoldersPro,
   fetchSolPriceUsd,
+  type NewPool,
 } from "../src/lib/geckoterminal";
 import { checkMintAuthorities } from "../src/lib/solana";
 import { scoreToken } from "../src/lib/scorer";
@@ -26,6 +33,146 @@ const RPC_URL = process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.c
 const CG_KEY = process.env.COINGECKO_API_KEY ?? "";
 const WATCH = process.argv.includes("--watch");
 const CYCLE_MS = 5 * 60 * 1000;
+const POOL_CONCURRENCY = 3;
+
+interface CycleCtx {
+  scoredCount: number;
+  skippedCount: number;
+  alertCount: number;
+  /** Once the devnet faucet refuses, stop hammering it for this cycle. */
+  anchorFundingDead: boolean;
+}
+
+async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
+  try {
+    const detail = await fetchPoolDetail(pool.poolAddress);
+    if (!detail.baseTokenAddress) {
+      console.log(`[sentinel] skip ${pool.name}: no base token address`);
+      ctx.skippedCount++;
+      return;
+    }
+    let authorities = null;
+    try {
+      authorities = await checkMintAuthorities(detail.baseTokenAddress, RPC_URL);
+    } catch (err) {
+      console.log(`[sentinel] RPC check failed for ${detail.baseTokenSymbol}: ${(err as Error).message}`);
+    }
+    const topHolders =
+      CG_KEY && detail.baseTokenAddress
+        ? await fetchTopHoldersPro("solana", detail.baseTokenAddress, CG_KEY)
+        : null;
+    const scored = scoreToken({ pool: detail, authorities, topHoldersSharePct: topHolders });
+    const base: Omit<Verdict, "id" | "verdictHash" | "anchorSignature"> = {
+      poolAddress: detail.poolAddress,
+      tokenSymbol: detail.baseTokenSymbol,
+      tokenAddress: detail.baseTokenAddress,
+      score: scored.score,
+      band: scored.band,
+      reasons: scored.reasons,
+      priceUsd: detail.priceUsd,
+      liquidityUsd: detail.reserveUsd,
+      fdvUsd: detail.fdvUsd,
+      h24VolumeUsd: detail.h24VolumeUsd,
+      h24Txns: detail.h24Txns,
+      mintAuthority: authorities?.mintAuthority ?? null,
+      freezeAuthority: authorities?.freezeAuthority ?? null,
+      topHoldersSharePct: topHolders,
+      sourceUrl: detail.sourceUrl,
+      createdAt: new Date().toISOString(),
+    };
+    const v: Verdict = {
+      ...base,
+      id: `${detail.poolAddress}-${Date.now()}`,
+      verdictHash: verdictHash(base),
+      anchorSignature: null,
+    };
+    const prev = await findVerdictByPool(detail.poolAddress);
+    await upsertVerdict(v);
+    ctx.scoredCount++;
+    // Decision log: first verdict, band change, and HIGH alerts are the
+    // auditable trail the dashboard (and the demo) reads back.
+    const logBase = {
+      ts: v.createdAt,
+      poolAddress: v.poolAddress,
+      tokenSymbol: v.tokenSymbol,
+      score: v.score,
+      band: v.band,
+      verdictHash: v.verdictHash,
+    } as const;
+    if (!prev) {
+      await appendDecision({
+        ...logBase,
+        type: "verdict_new",
+        detail: `first verdict for ${v.tokenSymbol}: ${v.score}/100 ${v.band}`,
+      });
+    } else if (prev.band !== v.band) {
+      await appendDecision({
+        ...logBase,
+        type: "band_change",
+        prevBand: prev.band,
+        detail: `${v.tokenSymbol} moved ${prev.band} → ${v.band} (${prev.score} → ${v.score})`,
+      });
+    }
+    if (v.band === "HIGH" && prev?.band !== "HIGH") {
+      ctx.alertCount++;
+      await appendDecision({
+        ...logBase,
+        type: "alert_high",
+        detail: `HIGH risk: ${v.tokenSymbol} scored ${v.score}/100 — ${v.reasons[0] ?? "see verdict"}`,
+      });
+    }
+    // Onchain anchor: new verdicts and band changes get their hash
+    // timestamped on devnet via a Memo tx. Best-effort — a failed anchor
+    // is logged and the verdict stands; it never fails the cycle.
+    const anchorWorthy = !prev || prev.band !== v.band;
+    if (anchorWorthy && !ctx.anchorFundingDead) {
+      try {
+        const payer = loadAnchorKeypair();
+        if (!payer) {
+          console.log(`[sentinel] anchor skipped for ${v.tokenSymbol}: no ANCHOR_KEYPAIR_BASE64 in .env (run: npm run anchor:keygen)`);
+        } else {
+          const anchorConn = new Connection(
+            process.env.ANCHOR_RPC_URL ?? DEVNET_RPC_URL,
+            "confirmed",
+          );
+          let funds;
+          try {
+            funds = await ensureAnchorFunds(anchorConn, payer.publicKey);
+          } catch (fundErr) {
+            // Faucet closed / rate-limited: one failure per cycle is enough.
+            ctx.anchorFundingDead = true;
+            throw fundErr;
+          }
+          if (funds.airdropped) {
+            console.log(`[sentinel] devnet faucet topped anchor wallet (balance ${funds.balanceLamports} lamports)`);
+          }
+          const sig = await anchorVerdict(anchorConn, payer, v);
+          v.anchorSignature = sig;
+          await upsertVerdict(v);
+          await appendDecision({
+            ...logBase,
+            type: "anchor",
+            detail: `verdict hash anchored on devnet: ${sig} (explorer: https://explorer.solana.com/tx/${sig}?cluster=devnet)`,
+          });
+          console.log(`[sentinel] anchored ${v.tokenSymbol} ${v.verdictHash.slice(0, 12)}… -> ${sig}`);
+        }
+      } catch (err) {
+        await appendDecision({
+          ...logBase,
+          type: "anchor_failed",
+          detail: `anchor failed for ${v.tokenSymbol}: ${(err as Error).message} — verdict kept, retry next cycle`,
+        });
+        console.log(`[sentinel] anchor failed for ${v.tokenSymbol}: ${(err as Error).message}`);
+      }
+    }
+    console.log(
+      `[sentinel] ${detail.baseTokenSymbol} ${detail.poolAddress.slice(0, 8)}… score ${scored.score} ${scored.band} (grounded=${scored.grounded})`,
+    );
+  } catch (err) {
+    ctx.skippedCount++;
+    console.error(`[sentinel] pool ${pool.poolAddress} failed: ${(err as Error).message}`);
+  }
+}
 
 async function runCycle(): Promise<void> {
   const started = new Date().toISOString();
@@ -46,147 +193,17 @@ async function runCycle(): Promise<void> {
     return;
   }
   console.log(`[sentinel] ${pools.length} new pools`);
-  let scoredCount = 0;
-  let skippedCount = 0;
-  let alertCount = 0;
-  // Once the devnet faucet refuses (closed / rate-limited), stop hammering it
-  // for the rest of this cycle — every later anchor would fail the same way.
-  let anchorFundingDead = false;
+  const ctx: CycleCtx = { scoredCount: 0, skippedCount: 0, alertCount: 0, anchorFundingDead: false };
 
-  for (const pool of pools) {
-    try {
-      const detail = await fetchPoolDetail(pool.poolAddress);
-      if (!detail.baseTokenAddress) {
-        console.log(`[sentinel] skip ${pool.name}: no base token address`);
-        skippedCount++;
-        continue;
-      }
-      let authorities = null;
-      try {
-        authorities = await checkMintAuthorities(detail.baseTokenAddress, RPC_URL);
-      } catch (err) {
-        console.log(`[sentinel] RPC check failed for ${detail.baseTokenSymbol}: ${(err as Error).message}`);
-      }
-      const topHolders =
-        CG_KEY && detail.baseTokenAddress
-          ? await fetchTopHoldersPro("solana", detail.baseTokenAddress, CG_KEY)
-          : null;
-      const scored = scoreToken({ pool: detail, authorities, topHoldersSharePct: topHolders });
-      const base: Omit<Verdict, "id" | "verdictHash" | "anchorSignature"> = {
-        poolAddress: detail.poolAddress,
-        tokenSymbol: detail.baseTokenSymbol,
-        tokenAddress: detail.baseTokenAddress,
-        score: scored.score,
-        band: scored.band,
-        reasons: scored.reasons,
-        priceUsd: detail.priceUsd,
-        liquidityUsd: detail.reserveUsd,
-        fdvUsd: detail.fdvUsd,
-        h24VolumeUsd: detail.h24VolumeUsd,
-        h24Txns: detail.h24Txns,
-        mintAuthority: authorities?.mintAuthority ?? null,
-        freezeAuthority: authorities?.freezeAuthority ?? null,
-        topHoldersSharePct: topHolders,
-        sourceUrl: detail.sourceUrl,
-        createdAt: new Date().toISOString(),
-      };
-      const v: Verdict = {
-        ...base,
-        id: `${detail.poolAddress}-${Date.now()}`,
-        verdictHash: verdictHash(base),
-        anchorSignature: null, // onchain memo anchoring lands 6–8 Dec (devnet)
-      };
-      const prev = await findVerdictByPool(detail.poolAddress);
-      await upsertVerdict(v);
-      scoredCount++;
-      // Decision log: first verdict, band change, and HIGH alerts are the
-      // auditable trail the dashboard (and the demo) reads back.
-      const logBase = {
-        ts: v.createdAt,
-        poolAddress: v.poolAddress,
-        tokenSymbol: v.tokenSymbol,
-        score: v.score,
-        band: v.band,
-        verdictHash: v.verdictHash,
-      } as const;
-      if (!prev) {
-        await appendDecision({
-          ...logBase,
-          type: "verdict_new",
-          detail: `first verdict for ${v.tokenSymbol}: ${v.score}/100 ${v.band}`,
-        });
-      } else if (prev.band !== v.band) {
-        await appendDecision({
-          ...logBase,
-          type: "band_change",
-          prevBand: prev.band,
-          detail: `${v.tokenSymbol} moved ${prev.band} → ${v.band} (${prev.score} → ${v.score})`,
-        });
-      }
-      if (v.band === "HIGH" && prev?.band !== "HIGH") {
-        alertCount++;
-        await appendDecision({
-          ...logBase,
-          type: "alert_high",
-          detail: `HIGH risk: ${v.tokenSymbol} scored ${v.score}/100 — ${v.reasons[0] ?? "see verdict"}`,
-        });
-      }
-      // Onchain anchor: new verdicts and band changes get their hash
-      // timestamped on devnet via a Memo tx. Best-effort — a failed anchor
-      // is logged and the verdict stands; it never fails the cycle.
-      const anchorWorthy = !prev || prev.band !== v.band;
-      if (anchorWorthy && !anchorFundingDead) {
-        try {
-          const payer = loadAnchorKeypair();
-          if (!payer) {
-            console.log(`[sentinel] anchor skipped for ${v.tokenSymbol}: no ANCHOR_KEYPAIR_BASE64 in .env (run: npm run anchor:keygen)`);
-          } else {
-            const anchorConn = new Connection(
-              process.env.ANCHOR_RPC_URL ?? DEVNET_RPC_URL,
-              "confirmed",
-            );
-            let funds;
-            try {
-              funds = await ensureAnchorFunds(anchorConn, payer.publicKey);
-            } catch (fundErr) {
-              // Faucet closed / rate-limited: one failure per cycle is enough.
-              anchorFundingDead = true;
-              throw fundErr;
-            }
-            if (funds.airdropped) {
-              console.log(`[sentinel] devnet faucet topped anchor wallet (balance ${funds.balanceLamports} lamports)`);
-            }
-            const sig = await anchorVerdict(anchorConn, payer, v);
-            v.anchorSignature = sig;
-            await upsertVerdict(v);
-            await appendDecision({
-              ...logBase,
-              type: "anchor",
-              detail: `verdict hash anchored on devnet: ${sig} (explorer: https://explorer.solana.com/tx/${sig}?cluster=devnet)`,
-            });
-            console.log(`[sentinel] anchored ${v.tokenSymbol} ${v.verdictHash.slice(0, 12)}… -> ${sig}`);
-          }
-        } catch (err) {
-          await appendDecision({
-            ...logBase,
-            type: "anchor_failed",
-            detail: `anchor failed for ${v.tokenSymbol}: ${(err as Error).message} — verdict kept, retry next cycle`,
-          });
-          console.log(`[sentinel] anchor failed for ${v.tokenSymbol}: ${(err as Error).message}`);
-        }
-      }
-      console.log(
-        `[sentinel] ${detail.baseTokenSymbol} ${detail.poolAddress.slice(0, 8)}… score ${scored.score} ${scored.band} (grounded=${scored.grounded})`,
-      );
-    } catch (err) {
-      skippedCount++;
-      console.error(`[sentinel] pool ${pool.poolAddress} failed: ${(err as Error).message}`);
-    }
+  for (let i = 0; i < pools.length; i += POOL_CONCURRENCY) {
+    const batch = pools.slice(i, i + POOL_CONCURRENCY);
+    await Promise.allSettled(batch.map((p) => processPool(p, ctx)));
   }
+
   await appendDecision({
     ts: new Date().toISOString(),
     type: "cycle_summary",
-    detail: `cycle complete: ${pools.length} pools seen, ${scoredCount} scored, ${skippedCount} skipped, ${alertCount} new HIGH alerts`,
+    detail: `cycle complete: ${pools.length} pools seen, ${ctx.scoredCount} scored, ${ctx.skippedCount} skipped, ${ctx.alertCount} new HIGH alerts`,
   });
   console.log(`[sentinel] cycle done`);
 }
