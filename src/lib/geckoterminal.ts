@@ -38,9 +38,10 @@ function gtHeaders(): Record<string, string> {
 }
 
 /** fetch with a hard timeout — a hung upstream must never stall the cycle.
- * 45s, not 15s: VM egress is genuinely slow right now (healthy requests
- * regularly take 30s+), so a tight cap aborts good work instead of hangs. */
-const FETCH_TIMEOUT_MS = 45_000;
+ * 120s, not 45s: VM egress is genuinely slow right now — measured 8 Dec
+ * 10:30 WIB: GeckoTerminal new_pools 55s, CoinGecko price 76s for healthy
+ * 200s. A 45s cap aborted good work instead of hangs. */
+const FETCH_TIMEOUT_MS = 120_000;
 async function fetchJson(url: string, headers: Record<string, string>): Promise<Response> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);

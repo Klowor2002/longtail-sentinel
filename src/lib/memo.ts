@@ -85,7 +85,7 @@ export async function anchorVerdict(
   return Promise.race([
     sendAndConfirmTransaction(connection, tx, [payer], { commitment: "confirmed" }),
     new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("anchor sendAndConfirm timed out after 30s")), 30_000),
+      setTimeout(() => reject(new Error("anchor sendAndConfirm timed out after 90s")), 90_000),
     ),
   ]);
 }
