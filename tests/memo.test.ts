@@ -3,10 +3,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Keypair } from "@solana/web3.js";
+import { Connection, Keypair } from "@solana/web3.js";
 import {
   MEMO_PROGRAM_ID,
   anchorMemoText,
+  anchorVerdict,
   buildAnchorInstruction,
   loadAnchorKeypair,
 } from "../src/lib/memo";
@@ -49,4 +50,37 @@ test("malformed anchor keypair fails loudly instead of signing with garbage", ()
   process.env.ANCHOR_KEYPAIR_BASE64 = Buffer.from("short").toString("base64");
   assert.throws(() => loadAnchorKeypair(), /64 bytes/);
   delete process.env.ANCHOR_KEYPAIR_BASE64;
+});
+
+test("anchorVerdict confirms over HTTP polling, never a websocket", async () => {
+  // Regression: 8 Dec 2026 sendAndConfirmTransaction (ws) reported 8 txs
+  // "block height exceeded" while all 8 were FINALIZED onchain. The new
+  // path sends raw + polls getSignatureStatuses until confirmed.
+  const statuses = [null, null, { confirmationStatus: "confirmed", err: null, slot: 1 }];
+  let calls = 0;
+  const fakeConn = {
+    getLatestBlockhash: async () => ({
+      blockhash: "11111111111111111111111111111111",
+      lastValidBlockHeight: 999,
+    }),
+    sendRawTransaction: async () => "FakeSig1111111111111111111111111111111111111111111111111111111111",
+    getSignatureStatuses: async () => ({ value: [statuses[Math.min(calls++, statuses.length - 1)]] }),
+  } as unknown as Connection;
+  const sig = await anchorVerdict(fakeConn, Keypair.generate(), VERDICT);
+  assert.equal(sig, "FakeSig1111111111111111111111111111111111111111111111111111111111");
+  assert.equal(calls, 3, "polls until the status flips to confirmed");
+});
+
+test("anchorVerdict throws when the tx errors onchain, naming the signature", async () => {
+  const fakeConn = {
+    getLatestBlockhash: async () => ({
+      blockhash: "11111111111111111111111111111111",
+      lastValidBlockHeight: 999,
+    }),
+    sendRawTransaction: async () => "BadSig11111111111111111111111111111111111111111111111111111111111",
+    getSignatureStatuses: async () => ({
+      value: [{ confirmationStatus: "finalized", err: { InstructionError: [0, "Custom"] }, slot: 1 }],
+    }),
+  } as unknown as Connection;
+  await assert.rejects(() => anchorVerdict(fakeConn, Keypair.generate(), VERDICT), /BadSig/);
 });

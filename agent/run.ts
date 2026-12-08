@@ -121,10 +121,14 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
         detail: `HIGH risk: ${v.tokenSymbol} scored ${v.score}/100 — ${v.reasons[0] ?? "see verdict"}`,
       });
     }
-    // Onchain anchor: new verdicts and band changes get their hash
-    // timestamped on devnet via a Memo tx. Best-effort — a failed anchor
-    // is logged and the verdict stands; it never fails the cycle.
-    const anchorWorthy = !prev || prev.band !== v.band;
+    // Onchain anchor: new verdicts, band changes, and verdicts whose
+    // earlier anchor never confirmed get their hash timestamped on devnet
+    // via a Memo tx. Best-effort — a failed anchor is logged and the
+    // verdict stands; it never fails the cycle. The unanchored retry
+    // matters: 8 Dec 2026 the ws-based confirmer falsely reported 8
+    // anchors as failed while they had landed — a verdict with a null
+    // anchorSignature must be retried, not forgotten.
+    const anchorWorthy = !prev || prev.band !== v.band || !prev.anchorSignature;
     if (anchorWorthy && !ctx.anchorFundingDead) {
       try {
         const payer = loadAnchorKeypair();

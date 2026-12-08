@@ -12,7 +12,6 @@ import {
   PublicKey,
   Transaction,
   TransactionInstruction,
-  sendAndConfirmTransaction,
 } from "@solana/web3.js";
 import type { Verdict } from "./store";
 
@@ -72,6 +71,12 @@ export async function ensureAnchorFunds(
 
 /**
  * Anchor one verdict onchain. Returns the transaction signature.
+ * HTTP-ONLY send + poll — never sendAndConfirmTransaction: that confirms
+ * over a websocket subscription, which is broken through this VM's egress
+ * proxy (wss EPROTO / wrong-version-number). Proven 8 Dec 2026: 8 memo txs
+ * landed FINALIZED on devnet while sendAndConfirm reported "block height
+ * exceeded" — the txs were fine, the confirmation channel was blind.
+ * Polling getSignatureStatuses over plain HTTPS sees them land.
  * Throws on RPC failure — callers must treat a failed anchor as a skipped
  * anchor (log it, keep the verdict), never as a failed cycle.
  */
@@ -81,11 +86,28 @@ export async function anchorVerdict(
   v: Pick<Verdict, "verdictHash" | "band" | "score" | "tokenSymbol">,
 ): Promise<string> {
   const tx = new Transaction().add(buildAnchorInstruction(v));
-  // Hard timeout: a hung confirmation must not stall the whole cycle.
-  return Promise.race([
-    sendAndConfirmTransaction(connection, tx, [payer], { commitment: "confirmed" }),
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("anchor sendAndConfirm timed out after 90s")), 90_000),
-    ),
-  ]);
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  tx.recentBlockhash = blockhash;
+  tx.feePayer = payer.publicKey;
+  tx.sign(payer);
+  const sig = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: false });
+  const deadline = Date.now() + 90_000;
+  for (;;) {
+    const [st] = (await connection.getSignatureStatuses([sig], { searchTransactionHistory: true })).value;
+    if (st?.err) {
+      throw new Error(`anchor tx failed onchain: ${JSON.stringify(st.err)} (sig ${sig})`);
+    }
+    if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) {
+      return sig;
+    }
+    if (Date.now() > deadline) {
+      // One last check: the tx may have landed while we were waiting.
+      const [late] = (await connection.getSignatureStatuses([sig], { searchTransactionHistory: true })).value;
+      if (late && !late.err && late.confirmationStatus) return sig;
+      throw new Error(
+        `anchor confirmation timed out after 90s (sig ${sig}, blockhash valid to height ${lastValidBlockHeight})`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
 }
