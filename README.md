@@ -9,8 +9,9 @@ New Solana tokens appear every minute — most are noise, some are rugs. Sentine
 watches the new-pool stream, scores each token, and publishes a verdict anyone
 can re-verify:
 
-1. **Watch** — polls newly created Solana pools (CoinGecko onchain data via
-   GeckoTerminal; Pro onchain endpoints once the Analyst key lands).
+1. **Watch** — polls newly created Solana pools (CoinGecko onchain data;
+   Pro onchain endpoints with the claimed Analyst key, keyless GeckoTerminal
+   fallback).
 2. **Score** — transparent 0–100 rug-risk rubric over live numbers (liquidity,
    FDV, 24h volume/txns, top-holder concentration) **plus Solana RPC checks**
    (mint authority, freeze authority) that no market API can provide.
@@ -37,12 +38,11 @@ verdict, never silently scored as zero.
 ## Run it
 
 ```bash
-cp .env.example .env   # add COINGECKO_API_KEY when the Analyst key arrives
+cp .env.example .env   # add COINGECKO_API_KEY (Analyst key, claimed 5 Dec)
 npm install
-npm run agent          # one scoring cycle (prints verdicts)
+npm run agent          # one live scoring cycle (source .env first: set -a; . ./.env; set +a)
 npm run agent -- --watch   # every 5 minutes
 npm run dev            # dashboard at http://localhost:3000
-npm run agent          # one live scoring cycle (source .env first: set -a; . ./.env; set +a)
 npm run anchor:keygen  # generate the devnet-only anchor keypair into .env
 npm test               # offline unit tests (scorer rubric, verdict hash, decision log, memo anchoring)
 ```
@@ -54,10 +54,10 @@ uses the Pro onchain top-holders endpoint.
 ## Project status
 
 - 3 Dec: scaffold + keyless data layer + scorer v1 + dashboard skeleton; decision log + unit tests landed early (append-only JSONL audit trail: first verdicts, band changes, HIGH alerts, cycle summaries — shown on the dashboard and at `/api/decisions`)
-- 4–5 Dec: agent loop, verdict feed, Solana RPC authority checks
-- 6–8 Dec: onchain memo anchoring (devnet) — **built 6 Dec, commit b1f4788**: new verdicts and band changes are anchored as Memo-program transactions on devnet (`SENTINEL v1 <verdict hash> <band> <score> <symbol>`); the anchor keypair is a throwaway devnet-only identity generated with `npm run anchor:keygen` (secret written straight into `.env`, never printed, never committed); the dashboard links each anchored verdict to its devnet explorer transaction. Live anchor proof pending a healthy-egress cycle.
-- 9–10 Dec: Analyst key (claim deadline 12 Dec), Pro endpoints, Vercel deploy
-- 13 Dec: demo video (≤3 min), submit-ready freeze
+- 4–5 Dec: agent loop, verdict feed, Solana RPC authority checks; **Analyst key claimed 5 Dec** (500k calls, 500 RPM, free until 31 Dec) — Pro top-holders endpoint live in the loop
+- 6–8 Dec: onchain memo anchoring (devnet) — **built 6 Dec, proven live 8 Dec**: new verdicts and band changes are anchored as Memo-program transactions on devnet (`SENTINEL v1 <verdict hash> <band> <score> <symbol>`); **66/66 verdicts anchored, 10/10 in-cycle on the final run**; the anchor keypair is a throwaway devnet-only identity generated with `npm run anchor:keygen` (secret written straight into `.env`, never printed, never committed); the dashboard links each anchored verdict to its devnet explorer transaction. Anchoring uses HTTP-only confirmation polling (no websocket — it breaks through the egress proxy).
+- 9–10 Dec: Vercel deploy (pending Vercel team re-authorization — connector token lost team scope, refresh did not restore it), demo script
+- 13 Dec: demo video (≤3 min), submit-ready freeze; self-audit pass (mandatory) before the 14 Dec submit guard
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)
 
 ## Attribution
