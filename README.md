@@ -35,6 +35,36 @@ Every figure in a verdict links to its CoinGecko source. Nothing is invented.
 Bands: 0–29 LOW · 30–59 MEDIUM · 60+ HIGH. Missing inputs are stated in the
 verdict, never silently scored as zero.
 
+## How CoinGecko API is used
+
+CoinGecko data is the core of the product — every verdict is built from it:
+
+- **New-pool discovery** — the agent polls CoinGecko's onchain new-pools stream
+  (GeckoTerminal keyless API as fallback) for freshly created Solana pools.
+- **Market data per token** — price, liquidity, FDV, 24h volume and transaction
+  counts come from CoinGecko onchain endpoints; every figure in a verdict links
+  back to its CoinGecko source so a judge can re-verify it.
+- **Holder concentration (Pro)** — with the claimed Analyst key (500k calls,
+  500 RPM, free until 31 Dec), the loop reads the Pro onchain top-holders
+  endpoint; without the key that input is marked pending, never guessed.
+- **Attribution** — every screen showing CoinGecko data carries
+  "Data by CoinGecko API".
+
+## How Solana is used
+
+Solana is not a label on this project — the agent acts onchain:
+
+- **Onchain data** — mint authority and freeze authority are checked live for
+  every token via Solana RPC (`@solana/web3.js`); these two signals carry
+  45 of the 100 risk points and no market API can provide them.
+- **Verdict anchoring** — each verdict's hash is anchored onchain as a
+  Memo-program transaction on devnet (`SENTINEL v1 <hash> <band> <score>
+  <symbol>`), so the verdict is timestamped and auditable; the dashboard links
+  every anchored verdict to its devnet explorer transaction. Mainnet-ready:
+  the same call works on mainnet with a funded keypair.
+- **Autonomous agent loop** — the worker runs on its own schedule (watch mode
+  every 5 minutes), decides, publishes and anchors without human input.
+
 ## Run it
 
 ```bash
@@ -56,7 +86,8 @@ uses the Pro onchain top-holders endpoint.
 - 3 Dec: scaffold + keyless data layer + scorer v1 + dashboard skeleton; decision log + unit tests landed early (append-only JSONL audit trail: first verdicts, band changes, HIGH alerts, cycle summaries — shown on the dashboard and at `/api/decisions`)
 - 4–5 Dec: agent loop, verdict feed, Solana RPC authority checks; **Analyst key claimed 5 Dec** (500k calls, 500 RPM, free until 31 Dec) — Pro top-holders endpoint live in the loop
 - 6–8 Dec: onchain memo anchoring (devnet) — **built 6 Dec, proven live 8 Dec**: new verdicts and band changes are anchored as Memo-program transactions on devnet (`SENTINEL v1 <verdict hash> <band> <score> <symbol>`); **66/66 verdicts anchored, 10/10 in-cycle on the final run**; the anchor keypair is a throwaway devnet-only identity generated with `npm run anchor:keygen` (secret written straight into `.env`, never printed, never committed); the dashboard links each anchored verdict to its devnet explorer transaction. Anchoring uses HTTP-only confirmation polling (no websocket — it breaks through the egress proxy).
-- 9–10 Dec: Vercel deploy (pending Vercel team re-authorization — connector token lost team scope, refresh did not restore it), demo script
+- 9 Dec: live cycle 10/10 scored, 10/10 anchored in-cycle (store 76/76); README refreshed; Vercel deploy STALLED — connector token lost team scope, refresh did not restore it; needs Rendi's one-tap re-authorization in the app (repo-only link is acceptable per the rules, so submission is NOT blocked)
+- 10 Dec: README gained the rules-required "How CoinGecko API is used" + "How Solana is used" sections; demo script drafted (`DEMO-SCRIPT.md` in the lane folder); live cycle running
 - 13 Dec: demo video (≤3 min), submit-ready freeze; self-audit pass (mandatory) before the 14 Dec submit guard
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)
 

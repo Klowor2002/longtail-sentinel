@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { verdictHash, type Verdict } from "../src/lib/store";
+import { verdictHash, upsertVerdict, loadVerdicts, type Verdict } from "../src/lib/store";
 import { appendDecision, loadDecisions, type Decision } from "../src/lib/decisionlog";
 
 function verdictBase(overrides: Partial<Verdict> = {}): Omit<Verdict, "id" | "verdictHash" | "anchorSignature"> {
@@ -37,6 +37,45 @@ test("verdictHash is deterministic and score-sensitive", () => {
   assert.equal(a, b);
   assert.notEqual(a, c);
   assert.match(a, /^[0-9a-f]{64}$/);
+});
+
+test("concurrent upserts never lose a verdict (audit A-5)", async () => {
+  // Regression: 10 Dec 2026 the store went 76 -> 7 in one cycle. The agent
+  // loop enriches 3 pools at a time; unserialized read-modify-write upserts
+  // interleaved, and one torn read returned [] and wiped the history.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-store-"));
+  const prev = process.env.SENTINEL_STORE_PATH;
+  process.env.SENTINEL_STORE_PATH = path.join(dir, "verdicts.json");
+  try {
+    const seed: Verdict[] = Array.from({ length: 20 }, (_, i) => ({
+      ...verdictBase({ poolAddress: `SeedPool${i}`.padEnd(44, "1") }),
+      id: `seed-${i}`,
+      verdictHash: verdictHash(verdictBase({ poolAddress: `SeedPool${i}`.padEnd(44, "1") })),
+      anchorSignature: null,
+    }));
+    const { saveVerdicts } = await import("../src/lib/store");
+    await saveVerdicts(seed);
+    const fresh: Verdict[] = Array.from({ length: 10 }, (_, i) => ({
+      ...verdictBase({ poolAddress: `NewPool${i}`.padEnd(44, "2") }),
+      id: `new-${i}`,
+      verdictHash: verdictHash(verdictBase({ poolAddress: `NewPool${i}`.padEnd(44, "2") })),
+      anchorSignature: "sig",
+    }));
+    await Promise.all(fresh.map((v) => upsertVerdict(v)));
+    const all = await loadVerdicts();
+    assert.equal(all.length, 30, "all 20 seeded + 10 concurrent upserts survive");
+    for (const v of fresh) {
+      assert.ok(all.some((x) => x.poolAddress === v.poolAddress), `missing ${v.poolAddress}`);
+    }
+    // Re-upserting the same pool updates it instead of duplicating.
+    await upsertVerdict({ ...fresh[0], score: 99 });
+    const after = await loadVerdicts();
+    assert.equal(after.length, 30);
+    assert.equal(after.find((x) => x.poolAddress === fresh[0].poolAddress)?.score, 99);
+  } finally {
+    if (prev === undefined) delete process.env.SENTINEL_STORE_PATH;
+    else process.env.SENTINEL_STORE_PATH = prev;
+  }
 });
 
 test("decision log appends and reads back newest-first", async () => {

@@ -28,8 +28,18 @@ export interface Verdict {
   anchorSignature: string | null; // Solana memo tx signature (devnet in v1)
 }
 
-const STORE_PATH =
-  process.env.SENTINEL_STORE_PATH ?? path.join(process.cwd(), "data", "verdicts.json");
+function storePath(): string {
+  return process.env.SENTINEL_STORE_PATH ?? path.join(process.cwd(), "data", "verdicts.json");
+}
+
+/** Serialize all read-modify-write cycles in this process. The agent loop
+ * enriches 3 pools at a time, and upserts used to interleave load/save with
+ * no lock: one torn read (writeFile truncates, then writes — a concurrent
+ * reader sees partial JSON, loadVerdicts returns []) wiped the whole store.
+ * 10 Dec 2026: the store went from 76 verdicts to 7 inside one cycle, while
+ * the append-only decision log kept the full history. The mutex below plus
+ * the atomic rename in saveVerdicts make that impossible (audit A-5). */
+let storeQueue: Promise<void> = Promise.resolve();
 
 export function verdictHash(v: Omit<Verdict, "id" | "verdictHash" | "anchorSignature">): string {
   const canonical = JSON.stringify({
@@ -46,7 +56,7 @@ export function verdictHash(v: Omit<Verdict, "id" | "verdictHash" | "anchorSigna
 
 export async function loadVerdicts(): Promise<Verdict[]> {
   try {
-    const raw = await fs.readFile(STORE_PATH, "utf8");
+    const raw = await fs.readFile(storePath(), "utf8");
     return JSON.parse(raw) as Verdict[];
   } catch {
     return [];
@@ -54,8 +64,13 @@ export async function loadVerdicts(): Promise<Verdict[]> {
 }
 
 export async function saveVerdicts(verdicts: Verdict[]): Promise<void> {
-  await fs.mkdir(path.dirname(STORE_PATH), { recursive: true });
-  await fs.writeFile(STORE_PATH, JSON.stringify(verdicts, null, 2));
+  const dest = storePath();
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  // Atomic rename: readers always see the old complete file or the new
+  // complete file, never a half-written one.
+  const tmp = `${dest}.tmp-${process.pid}`;
+  await fs.writeFile(tmp, JSON.stringify(verdicts, null, 2));
+  await fs.rename(tmp, dest);
 }
 
 export async function findVerdictByPool(poolAddress: string): Promise<Verdict | null> {
@@ -64,9 +79,14 @@ export async function findVerdictByPool(poolAddress: string): Promise<Verdict | 
 }
 
 export async function upsertVerdict(v: Verdict): Promise<void> {
-  const all = await loadVerdicts();
-  const idx = all.findIndex((x) => x.poolAddress === v.poolAddress);
-  if (idx >= 0) all[idx] = v;
-  else all.unshift(v);
-  await saveVerdicts(all.slice(0, 500));
+  const run = storeQueue.then(async () => {
+    const all = await loadVerdicts();
+    const idx = all.findIndex((x) => x.poolAddress === v.poolAddress);
+    if (idx >= 0) all[idx] = v;
+    else all.unshift(v);
+    await saveVerdicts(all.slice(0, 500));
+  });
+  // Keep the chain alive even if one upsert throws; the caller still sees it.
+  storeQueue = run.catch(() => {});
+  await run;
 }

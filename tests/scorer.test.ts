@@ -37,10 +37,16 @@ const REVOKED: MintAuthorities = {
 };
 
 test("deep liquidity + revoked authorities scores LOW and grounded", () => {
-  const r = scoreToken({ pool: pool(), authorities: REVOKED, topHoldersSharePct: null });
+  const r = scoreToken({ pool: pool(), authorities: REVOKED, topHoldersSharePct: 10 });
   assert.equal(r.score, 0);
   assert.equal(r.band, "LOW");
   assert.equal(r.grounded, true);
+});
+
+test("missing holder data marks the score ungrounded (audit A-1)", () => {
+  const r = scoreToken({ pool: pool(), authorities: REVOKED, topHoldersSharePct: null });
+  assert.equal(r.grounded, false);
+  assert.ok(r.reasons.some((x) => x.includes("Holder concentration pending")));
 });
 
 test("thin liquidity + live mint/freeze authorities scores HIGH", () => {

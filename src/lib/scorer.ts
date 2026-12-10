@@ -66,6 +66,7 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
       reasons.push(`Top-10 holders own ${topHoldersSharePct.toFixed(1)}% — moderately concentrated`);
     }
   } else {
+    grounded = false;
     reasons.push("Holder concentration pending CoinGecko Analyst key (Pro top-holders endpoint)");
   }
 

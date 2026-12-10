@@ -64,9 +64,23 @@ export async function ensureAnchorFunds(
     return { airdropped: false, balanceLamports: balance };
   }
   const sig = await connection.requestAirdrop(pubkey, ANCHOR_AIRDROP_LAMPORTS);
-  await connection.confirmTransaction(sig, "confirmed");
-  const after = await connection.getBalance(pubkey);
-  return { airdropped: true, balanceLamports: after };
+  // HTTP-ONLY balance poll — never confirmTransaction: that confirms over a
+  // websocket subscription, which is broken through this VM's egress proxy
+  // (same failure class as the 8 Dec anchor confirmer; audit A-2). The
+  // airdrop is done when the balance shows it, whatever the ws channel says.
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const after = await connection.getBalance(pubkey);
+    if (after >= balance + ANCHOR_AIRDROP_LAMPORTS) {
+      return { airdropped: true, balanceLamports: after };
+    }
+    if (Date.now() > deadline) {
+      throw new Error(
+        `airdrop did not land after 60s (sig ${sig}, balance ${after} lamports)`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
 }
 
 /**

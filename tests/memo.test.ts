@@ -84,3 +84,36 @@ test("anchorVerdict throws when the tx errors onchain, naming the signature", as
   } as unknown as Connection;
   await assert.rejects(() => anchorVerdict(fakeConn, Keypair.generate(), VERDICT), /BadSig/);
 });
+
+test("ensureAnchorFunds tops up by HTTP balance poll, never a websocket (audit A-2)", async () => {
+  // Regression class: 8 Dec 2026 the ws confirmer lied about 8 landed txs.
+  // The faucet top-up must not depend on confirmTransaction either.
+  const { ensureAnchorFunds, ANCHOR_MIN_BALANCE_LAMPORTS } = await import("../src/lib/memo");
+  const balances = [0, 0, 1_000_000_000];
+  let calls = 0;
+  const fakeConn = {
+    getBalance: async () => balances[Math.min(calls++, balances.length - 1)],
+    requestAirdrop: async () => "AirdropSig111111111111111111111111111111111111111111111111111111",
+    confirmTransaction: async () => {
+      throw new Error("websocket must never be called here");
+    },
+  } as unknown as Connection;
+  const res = await ensureAnchorFunds(fakeConn, Keypair.generate().publicKey);
+  assert.equal(res.airdropped, true);
+  assert.equal(res.balanceLamports, 1_000_000_000);
+  assert.ok(calls >= 3, "polls the balance until the airdrop lands");
+  void ANCHOR_MIN_BALANCE_LAMPORTS;
+});
+
+test("ensureAnchorFunds skips the faucet when the balance is already enough", async () => {
+  const { ensureAnchorFunds } = await import("../src/lib/memo");
+  const fakeConn = {
+    getBalance: async () => 50_000_000,
+    requestAirdrop: async () => {
+      throw new Error("faucet must not be called when funded");
+    },
+  } as unknown as Connection;
+  const res = await ensureAnchorFunds(fakeConn, Keypair.generate().publicKey);
+  assert.equal(res.airdropped, false);
+  assert.equal(res.balanceLamports, 50_000_000);
+});
