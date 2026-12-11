@@ -141,7 +141,7 @@ export default async function Home() {
                 </a>
               </>
             ) : (
-              <> · Onchain anchoring: pending (devnet, lands 6–8 Dec)</>
+              <> · Onchain anchoring pending (devnet) — retries each cycle until the memo tx confirms</>
             )}
             {" · "}
             {new Date(v.createdAt).toLocaleString()}
