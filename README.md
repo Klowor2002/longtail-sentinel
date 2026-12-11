@@ -21,6 +21,18 @@ can re-verify:
 
 Every figure in a verdict links to its CoinGecko source. Nothing is invented.
 
+## Screenshots
+
+Live verdict feed — every verdict links to its CoinGecko source and its
+onchain anchor transaction:
+
+![LongTail Sentinel dashboard — live verdict feed](docs/screenshots/dashboard.png)
+
+Decision log — the agent's own audit trail (first verdicts, band changes,
+HIGH alerts, anchors):
+
+![LongTail Sentinel decision log](docs/screenshots/decision-log.png)
+
 ## Scoring rubric (0–100, higher = riskier)
 
 | Signal | Points | Why |
@@ -88,6 +100,7 @@ uses the Pro onchain top-holders endpoint.
 - 6–8 Dec: onchain memo anchoring (devnet) — **built 6 Dec, proven live 8 Dec**: new verdicts and band changes are anchored as Memo-program transactions on devnet (`SENTINEL v1 <verdict hash> <band> <score> <symbol>`); **66/66 verdicts anchored, 10/10 in-cycle on the final run**; the anchor keypair is a throwaway devnet-only identity generated with `npm run anchor:keygen` (secret written straight into `.env`, never printed, never committed); the dashboard links each anchored verdict to its devnet explorer transaction. Anchoring uses HTTP-only confirmation polling (no websocket — it breaks through the egress proxy).
 - 9 Dec: live cycle 10/10 scored, 10/10 anchored in-cycle (store 76/76); README refreshed; Vercel deploy STALLED — connector token lost team scope, refresh did not restore it; needs Rendi's one-tap re-authorization in the app (repo-only link is acceptable per the rules, so submission is NOT blocked)
 - 10 Dec: README gained the rules-required "How CoinGecko API is used" + "How Solana is used" sections; demo script drafted (`DEMO-SCRIPT.md` in the lane folder); live cycle running
+- 11 Dec: self-audit per-class review — found and fixed the Pro top-holders endpoint (was calling a non-existent path, so holder concentration had never loaded; correct `/top_holders` endpoint verified live), NaN-input grounding guard, memo symbol truncation; tests 22/22; dashboard screenshots added; Vercel deploy re-tested, still blocked on team re-authorization (repo-only link acceptable per rules)
 - 13 Dec: demo video (≤3 min), submit-ready freeze; self-audit pass (mandatory) before the 14 Dec submit guard
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)
 

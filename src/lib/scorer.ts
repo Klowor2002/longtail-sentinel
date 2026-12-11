@@ -24,6 +24,21 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   const reasons: string[] = [];
   let grounded = true;
 
+  // 0. Non-finite inputs (audit A-4): Number("garbage") upstream is NaN, and
+  // every NaN comparison is false — without this guard a NaN liquidity/volume
+  // silently scores 0 while grounded stays true. Name it, never hide it.
+  const badInputs: string[] = [];
+  if (!Number.isFinite(pool.reserveUsd)) badInputs.push("liquidity");
+  if (!Number.isFinite(pool.h24VolumeUsd)) badInputs.push("24h volume");
+  if (topHoldersSharePct !== null && !Number.isFinite(topHoldersSharePct)) {
+    badInputs.push("holder concentration");
+  }
+  if (!Number.isFinite(new Date(pool.createdAt).getTime())) badInputs.push("pool creation time");
+  if (badInputs.length) {
+    grounded = false;
+    reasons.push(`Unverifiable input this cycle (${badInputs.join(", ")}) — excluded from score`);
+  }
+
   // 1. Liquidity — thin pools are the classic rug setup (max 25 pts).
   if (pool.reserveUsd < 1_000) {
     score += 25;
@@ -67,7 +82,7 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
     }
   } else {
     grounded = false;
-    reasons.push("Holder concentration pending CoinGecko Analyst key (Pro top-holders endpoint)");
+    reasons.push("Holder concentration unavailable this cycle (Pro top-holders endpoint; needs CoinGecko Analyst key)");
   }
 
   // 5. Volume vs liquidity — wash-trading smell (10 pts).

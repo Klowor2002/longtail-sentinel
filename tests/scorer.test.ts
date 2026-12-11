@@ -46,7 +46,7 @@ test("deep liquidity + revoked authorities scores LOW and grounded", () => {
 test("missing holder data marks the score ungrounded (audit A-1)", () => {
   const r = scoreToken({ pool: pool(), authorities: REVOKED, topHoldersSharePct: null });
   assert.equal(r.grounded, false);
-  assert.ok(r.reasons.some((x) => x.includes("Holder concentration pending")));
+  assert.ok(r.reasons.some((x) => x.includes("Holder concentration unavailable")));
 });
 
 test("thin liquidity + live mint/freeze authorities scores HIGH", () => {
@@ -87,4 +87,30 @@ test("brand-new pool gets the age points", () => {
     topHoldersSharePct: null,
   });
   assert.equal(r.score, 5);
+});
+
+test("NaN inputs mark the score ungrounded, never silently zero (audit A-4)", () => {
+  const r = scoreToken({
+    pool: pool({ reserveUsd: Number.NaN, h24VolumeUsd: Number.NaN, createdAt: "not-a-date" }),
+    authorities: REVOKED,
+    topHoldersSharePct: Number.NaN,
+  });
+  assert.equal(r.grounded, false);
+  assert.ok(r.reasons.some((x) => x.includes("Unverifiable input")));
+  assert.ok(Number.isFinite(r.score));
+});
+
+import { parseTopHoldersShare } from "../src/lib/geckoterminal";
+
+test("top_holders response parses to top-10 share (audit 11 Dec endpoint fix)", () => {
+  const fixture = {
+    data: {
+      attributes: {
+        holders: [{ percentage: "20.5" }, { percentage: "10.25" }, { percentage: "1" }],
+      },
+    },
+  };
+  assert.equal(parseTopHoldersShare(fixture), 31.75);
+  assert.equal(parseTopHoldersShare({ data: { attributes: { holders: [] } } }), null);
+  assert.equal(parseTopHoldersShare({}), null);
 });

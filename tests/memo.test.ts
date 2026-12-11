@@ -117,3 +117,9 @@ test("ensureAnchorFunds skips the faucet when the balance is already enough", as
   assert.equal(res.airdropped, false);
   assert.equal(res.balanceLamports, 50_000_000);
 });
+
+test("over-long / whitespace symbol cannot overflow the memo budget (audit A-3)", () => {
+  const text = anchorMemoText({ ...VERDICT, tokenSymbol: "A B\n" + "X".repeat(500) });
+  assert.ok(Buffer.byteLength(text, "utf8") < 200);
+  assert.equal(text.split(" ").length, 6);
+});

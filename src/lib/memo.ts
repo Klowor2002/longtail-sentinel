@@ -30,7 +30,11 @@ export const ANCHOR_MIN_BALANCE_LAMPORTS = 10_000_000; // 0.01 SOL
  * verdict time (see verdictHash in store.ts) — the memo is the timestamp.
  */
 export function anchorMemoText(v: Pick<Verdict, "verdictHash" | "band" | "score" | "tokenSymbol">): string {
-  return `SENTINEL v1 ${v.verdictHash} ${v.band} ${v.score} ${v.tokenSymbol}`;
+  // Audit A-3: a pathological symbol (>400 chars, or containing whitespace)
+  // must never overflow the ~566-byte memo budget or break the field layout.
+  // The hash is the commitment; the symbol is a human label — truncate it.
+  const symbol = v.tokenSymbol.replace(/\s+/g, "_").slice(0, 32) || "?";
+  return `SENTINEL v1 ${v.verdictHash} ${v.band} ${v.score} ${symbol}`;
 }
 
 export function buildAnchorInstruction(

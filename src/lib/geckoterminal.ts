@@ -124,19 +124,43 @@ export async function fetchPoolDetail(poolAddress: string): Promise<PoolDetail> 
   };
 }
 
-/** CoinGecko Pro onchain top-holders — Analyst-plan endpoint, key required. */
+/** Parse a top_holders response into the top-10 share %. Null when absent.
+ * Shape per CoinGecko docs: data.attributes.holders[].percentage (string). */
+export function parseTopHoldersShare(json: unknown): number | null {
+  const rows = (json as { data?: { attributes?: { holders?: Array<{ percentage?: string }> } } })
+    ?.data?.attributes?.holders;
+  if (!rows?.length) return null;
+  const total = rows.reduce((sum, r) => sum + Number(r.percentage ?? 0), 0);
+  return Number.isFinite(total) ? total : null;
+}
+
+/** CoinGecko Pro onchain top-holders — Analyst-plan endpoint, key required.
+ * Audit 11 Dec: the path is /top_holders?holders=10 (docs.coingecko.com
+ * top-token-holders-token-address); the earlier /holders?limit=10 404s for
+ * every token incl. BONK/WSOL, so holder data had never actually loaded. */
 export async function fetchTopHoldersPro(
   network: "solana",
   tokenAddress: string,
   apiKey: string,
 ): Promise<number | null> {
-  const url = `${CG_PRO_BASE}/onchain/networks/${network}/tokens/${tokenAddress}/holders?limit=10`;
-  const res = await fetchJson(url, { accept: "application/json", "x-cg-pro-api-key": apiKey });
-  if (!res.ok) return null;
-  const json = (await res.json()) as { data?: Array<{ attributes?: { percentage?: string } }> };
-  const rows = json.data ?? [];
-  if (!rows.length) return null;
-  return rows.reduce((sum, r) => sum + Number(r.attributes?.percentage ?? 0), 0);
+  const url = `${CG_PRO_BASE}/onchain/networks/${network}/tokens/${tokenAddress}/top_holders?holders=10`;
+  // Best-effort by contract: a holders failure degrades the verdict to
+  // grounded=false, it must never throw and skip the pool. Egress here is
+  // flaky (11 Dec probe: ~40% UND_ERR_SOCKET on this endpoint while BONK
+  // returned 200) — one retry, then null.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchJson(url, { accept: "application/json", "x-cg-pro-api-key": apiKey });
+      if (res.ok) return parseTopHoldersShare(await res.json());
+      console.log(`[sentinel] top_holders HTTP ${res.status} for ${tokenAddress.slice(0, 8)}…`);
+      if (res.status === 404) return null; // token not indexed yet — retry won't help
+    } catch (err) {
+      console.log(`[sentinel] top_holders fetch error for ${tokenAddress.slice(0, 8)}…: ${(err as Error).message}`);
+      // fall through to retry
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 3_000));
+  }
+  return null;
 }
 
 /** Public v3 SOL price (keyless) — used as a sanity cross-check. */
