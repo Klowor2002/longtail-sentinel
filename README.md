@@ -79,19 +79,38 @@ Solana is not a label on this project — the agent acts onchain:
 
 ## Run it
 
+Requires Node.js 20+ (checked on Node 24). The agent does **not** load `.env`
+by itself — `tsx` and `next dev`/`next start` do not read it — so export it
+into your shell first (a committed `dotenv` loader is intentionally absent;
+see `.env.example`). Without any `.env` at all the agent still runs keyless.
+
 ```bash
-cp .env.example .env   # add COINGECKO_API_KEY (Analyst key, claimed 5 Dec)
+cp .env.example .env          # optional COINGECKO_API_KEY (Analyst, claimed 5 Dec)
 npm install
-npm run agent          # one live scoring cycle (source .env first: set -a; . ./.env; set +a)
-npm run agent -- --watch   # every 5 minutes
-npm run dev            # dashboard at http://localhost:3000
-npm run anchor:keygen  # generate the devnet-only anchor keypair into .env
-npm test               # offline unit tests (scorer rubric, verdict hash, decision log, memo anchoring)
+npm run anchor:keygen         # optional: devnet anchor keypair, written into .env
+set -a; . ./.env; set +a      # load .env into the shell (agent requires this)
+npm run agent                 # one live scoring cycle; writes data/verdicts.json
+npm run agent:watch           # same, every 5 minutes (or: npm run agent -- --watch)
+npm run dev                   # dashboard at http://localhost:3000
+npm run build && npm start    # production dashboard (npm start serves port 3000)
+npm test                      # offline unit tests, 22/22 (scorer, store, decision log, memo anchoring)
+npm run typecheck             # tsc --noEmit
 ```
 
 Without `COINGECKO_API_KEY` the agent runs on the keyless GeckoTerminal API +
 CoinGecko public v3 and marks holder concentration as pending. With the key it
 uses the Pro onchain top-holders endpoint.
+
+Notes for judges:
+
+- Runtime data lives in `data/verdicts.json` + `data/decisions.jsonl` (gitignored).
+  A fresh clone starts empty — run `npm run agent` once and the dashboard at
+  `/` plus `/api/verdicts` and `/api/decisions` populate; both APIs return
+  `200 {count:0,...}` before the first cycle.
+- GeckoTerminal keyless calls are rate-limited (HTTP 429 seen live 11 Dec);
+  a rate-limited pool is skipped and the cycle still completes.
+- Every screen showing CoinGecko data carries "Data by CoinGecko API"
+  (dashboard header + footer).
 
 ## Project status
 
