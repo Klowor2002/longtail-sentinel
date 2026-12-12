@@ -78,6 +78,24 @@ test("concurrent upserts never lose a verdict (audit A-5)", async () => {
   }
 });
 
+test("non-array or torn verdict store loads as empty, never throws (e2e regression)", async () => {
+  // A non-array JSON document used to sail through the cast: the dashboard
+  // 500'd on verdicts.map and /api/verdicts dropped `count`. It must degrade
+  // to [] exactly like missing/unparseable files already did.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-store-bad-"));
+  const prev = process.env.SENTINEL_STORE_PATH;
+  process.env.SENTINEL_STORE_PATH = path.join(dir, "verdicts.json");
+  try {
+    for (const bad of ['{"not":"an array"}', "null", '"just a string"', '{"torn']) {
+      await fs.writeFile(process.env.SENTINEL_STORE_PATH, bad, "utf8");
+      assert.deepEqual(await loadVerdicts(), [], `store content ${bad} must load as []`);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.SENTINEL_STORE_PATH;
+    else process.env.SENTINEL_STORE_PATH = prev;
+  }
+});
+
 test("decision log appends and reads back newest-first", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-decisions-"));
   const file = path.join(dir, "decisions.jsonl");

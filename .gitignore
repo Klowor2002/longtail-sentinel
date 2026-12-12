@@ -15,3 +15,7 @@ data/verdicts.json
 .DS_Store
 *.log
 data/decisions.jsonl
+# playwright e2e (seeded throwaway store + run artifacts)
+e2e/.test-data/
+test-results/
+playwright-report/
