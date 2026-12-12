@@ -98,7 +98,9 @@ npm run agent                 # one live scoring cycle; writes data/verdicts.jso
 npm run agent:watch           # same, every 5 minutes (or: npm run agent -- --watch)
 npm run dev                   # dashboard at http://localhost:3000
 npm run build && npm start    # production dashboard (npm start serves port 3000)
-npm test                      # offline unit tests, 33/33 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
+npm test                      # offline unit tests, 34/34 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
+npm run test:e2e:install      # one time: Playwright chromium for the browser smoke test
+npm run test:e2e              # Playwright E2E smoke (e2e/smoke.spec.ts): production build, seeded throwaway store, dashboard + /api/verdicts + /api/decisions (empty, seeded, malformed-store states)
 npm run typecheck             # tsc --noEmit
 ```
 
