@@ -6,7 +6,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { verdictHash, upsertVerdict, loadVerdicts, type Verdict } from "../src/lib/store";
-import { appendDecision, loadDecisions, type Decision } from "../src/lib/decisionlog";
+import { appendDecision, appendDecisionSafe, loadDecisions, type Decision } from "../src/lib/decisionlog";
 
 function verdictBase(overrides: Partial<Verdict> = {}): Omit<Verdict, "id" | "verdictHash" | "anchorSignature"> {
   return {
@@ -89,6 +89,68 @@ test("decision log appends and reads back newest-first", async () => {
   assert.equal(loaded.length, 2);
   assert.equal(loaded[0].detail, "second");
   assert.equal(loaded[1].detail, "first");
+});
+
+test("loadVerdicts tolerates a non-array store and junk entries (audit 12 Dec)", async () => {
+  // Regression: valid-JSON-but-not-an-array stores (`null`, `{}`) used to
+  // pass the cast and crash the dashboard (HTTP 500) and agent upserts.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-store-junk-"));
+  const prev = process.env.SENTINEL_STORE_PATH;
+  process.env.SENTINEL_STORE_PATH = path.join(dir, "verdicts.json");
+  try {
+    for (const raw of ['{"not":"an array"}', "null", "123", '"str"']) {
+      await fs.writeFile(process.env.SENTINEL_STORE_PATH, raw, "utf8");
+      assert.deepEqual(await loadVerdicts(), [], `store content: ${raw}`);
+    }
+    const good: Verdict = {
+      ...verdictBase(),
+      id: "ok-1",
+      verdictHash: verdictHash(verdictBase()),
+      anchorSignature: null,
+    };
+    await fs.writeFile(
+      process.env.SENTINEL_STORE_PATH,
+      JSON.stringify([good, null, 123, "junk", good]),
+      "utf8",
+    );
+    const loaded = await loadVerdicts();
+    assert.equal(loaded.length, 2, "non-object entries dropped, objects kept");
+    assert.equal(loaded[0].id, "ok-1");
+  } finally {
+    if (prev === undefined) delete process.env.SENTINEL_STORE_PATH;
+    else process.env.SENTINEL_STORE_PATH = prev;
+  }
+});
+
+test("decision log drops valid-JSON non-decision lines; safe append never throws (audit 12 Dec)", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-decisions-junk-"));
+  const file = path.join(dir, "decisions.jsonl");
+  await fs.writeFile(
+    file,
+    [
+      '{"ts":"2026-12-03T00:00:00.000Z","type":"cycle_summary","detail":"ok"}',
+      "123",
+      '"a string"',
+      '{"ts":"2026-12-03T00:01:00.000Z","type":"verdict_new","detail":{"nested":"object"}}',
+      '{"ts":"2026-12-03T00:02:00.000Z","type":"verdict_new"}',
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  const loaded = await loadDecisions(10, file);
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].detail, "ok");
+  // appendDecisionSafe: unwritable target (a directory) reports false
+  // instead of throwing — the agent loop must never die on its log file.
+  const ok = await appendDecisionSafe(
+    { ts: "2026-12-03T00:03:00.000Z", type: "cycle_summary", detail: "x" },
+    dir,
+  );
+  assert.equal(ok, false);
+  const fine = await appendDecisionSafe(
+    { ts: "2026-12-03T00:04:00.000Z", type: "cycle_summary", detail: "y" },
+    file,
+  );
+  assert.equal(fine, true);
 });
 
 test("decision log tolerates a torn final line and a missing file", async () => {
