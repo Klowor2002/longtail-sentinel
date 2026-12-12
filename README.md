@@ -93,7 +93,7 @@ npm run agent                 # one live scoring cycle; writes data/verdicts.jso
 npm run agent:watch           # same, every 5 minutes (or: npm run agent -- --watch)
 npm run dev                   # dashboard at http://localhost:3000
 npm run build && npm start    # production dashboard (npm start serves port 3000)
-npm test                      # offline unit tests, 22/22 (scorer, store, decision log, memo anchoring)
+npm test                      # offline unit tests, 33/33 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
 npm run typecheck             # tsc --noEmit
 ```
 
@@ -120,6 +120,7 @@ Notes for judges:
 - 9 Dec: live cycle 10/10 scored, 10/10 anchored in-cycle (store 76/76); README refreshed; Vercel deploy STALLED — connector token lost team scope, refresh did not restore it; needs Rendi's one-tap re-authorization in the app (repo-only link is acceptable per the rules, so submission is NOT blocked)
 - 10 Dec: README gained the rules-required "How CoinGecko API is used" + "How Solana is used" sections; demo script drafted (`DEMO-SCRIPT.md` in the lane folder); live cycle running
 - 11 Dec: self-audit per-class review — found and fixed the Pro top-holders endpoint (was calling a non-existent path, so holder concentration had never loaded; correct `/top_holders` endpoint verified live), NaN-input grounding guard, memo symbol truncation; tests 22/22; dashboard screenshots added; Vercel deploy re-tested, still blocked on team re-authorization (repo-only link acceptable per rules)
+- 12 Dec: judge-proof audit — dashboard/APIs no longer 500 on a torn, non-array, or null-number verdict store (store validation + null-safe rendering shows "—" for unverifiable figures); watch agent survives an unwritable decision log instead of exiting fatal; `solana_<mint>` fallback prefix stripped so the RPC authority check no longer always-fails on those pools; negative upstream amounts excluded from scoring as unverifiable, never silently scored; tests 33/33
 - 13 Dec: demo video (≤3 min), submit-ready freeze; self-audit pass (mandatory) before the 14 Dec submit guard
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)
 

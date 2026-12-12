@@ -57,7 +57,14 @@ export function verdictHash(v: Omit<Verdict, "id" | "verdictHash" | "anchorSigna
 export async function loadVerdicts(): Promise<Verdict[]> {
   try {
     const raw = await fs.readFile(storePath(), "utf8");
-    return JSON.parse(raw) as Verdict[];
+    const parsed = JSON.parse(raw) as unknown;
+    // Judge-proof audit (12 Dec): a torn/legacy/hand-edited store that is
+    // valid JSON but not an array (e.g. `null` or `{}`) used to sail through
+    // the cast and crash every reader — dashboard HTTP 500, agent upserts
+    // throwing on `.findIndex`. Treat anything non-array as empty, and drop
+    // non-object entries; field-level gaps are tolerated by the renderers.
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is Verdict => !!x && typeof x === "object");
   } catch {
     return [];
   }
