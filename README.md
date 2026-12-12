@@ -9,9 +9,9 @@ New Solana tokens appear every minute — most are noise, some are rugs. Sentine
 watches the new-pool stream, scores each token, and publishes a verdict anyone
 can re-verify:
 
-1. **Watch** — polls newly created Solana pools (CoinGecko onchain data;
-   Pro onchain endpoints with the claimed Analyst key, keyless GeckoTerminal
-   fallback).
+1. **Watch** — polls newly created Solana pools from the GeckoTerminal
+   (CoinGecko) new-pools API; with the claimed Analyst key it also reads
+   CoinGecko Pro onchain top-holders.
 2. **Score** — transparent 0–100 rug-risk rubric over live numbers (liquidity,
    FDV, 24h volume/txns, top-holder concentration) **plus Solana RPC checks**
    (mint authority, freeze authority) that no market API can provide.
@@ -51,11 +51,14 @@ verdict, never silently scored as zero.
 
 CoinGecko data is the core of the product — every verdict is built from it:
 
-- **New-pool discovery** — the agent polls CoinGecko's onchain new-pools stream
-  (GeckoTerminal keyless API as fallback) for freshly created Solana pools.
+- **New-pool discovery** — the agent polls the GeckoTerminal new-pools API
+  (CoinGecko's onchain explorer product; keyless, no API key needed) for
+  freshly created Solana pools, then fetches each pool's detail from
+  GeckoTerminal. The CoinGecko public v3 SOL price is fetched once per cycle
+  as a sanity cross-check.
 - **Market data per token** — price, liquidity, FDV, 24h volume and transaction
-  counts come from CoinGecko onchain endpoints; every figure in a verdict links
-  back to its CoinGecko source so a judge can re-verify it.
+  counts come from those GeckoTerminal pool endpoints; every verdict links to
+  its GeckoTerminal source URL so a judge can re-verify it.
 - **Holder concentration (Pro)** — with the claimed Analyst key (500k calls,
   500 RPM, free until 31 Dec), the loop reads the Pro onchain top-holders
   endpoint; without the key that input is marked pending, never guessed.
@@ -79,10 +82,12 @@ Solana is not a label on this project — the agent acts onchain:
 
 ## Run it
 
-Requires Node.js 20+ (checked on Node 24). The agent does **not** load `.env`
-by itself — `tsx` and `next dev`/`next start` do not read it — so export it
-into your shell first (a committed `dotenv` loader is intentionally absent;
-see `.env.example`). Without any `.env` at all the agent still runs keyless.
+Requires Node.js 20+ (checked on Node 24). One gotcha: the agent process
+(run via `tsx`) does **not** load `.env` by itself — no dotenv loader is
+committed (see `.env.example`) — so export it into your shell first, as
+shown below. The Next.js dashboard, by contrast, loads `.env` automatically
+under `next dev`/`next start`. Without any `.env` at all the agent still
+runs keyless.
 
 ```bash
 cp .env.example .env          # optional COINGECKO_API_KEY (Analyst, claimed 5 Dec)
@@ -103,12 +108,22 @@ uses the Pro onchain top-holders endpoint.
 
 Notes for judges:
 
+- A step-by-step 5-minute walkthrough (install → one agent cycle → dashboard
+  → APIs, with expected output) is in [`docs/DEMO.md`](docs/DEMO.md).
 - Runtime data lives in `data/verdicts.json` + `data/decisions.jsonl` (gitignored).
   A fresh clone starts empty — run `npm run agent` once and the dashboard at
   `/` plus `/api/verdicts` and `/api/decisions` populate; both APIs return
   `200 {count:0,...}` before the first cycle.
 - GeckoTerminal keyless calls are rate-limited (HTTP 429 seen live 11 Dec);
-  a rate-limited pool is skipped and the cycle still completes.
+  a rate-limited pool is skipped and the cycle still completes (exit 0). On
+  a fast connection a keyless cycle may score only a subset of pools — wait
+  a minute and run `npm run agent` again, or use `npm run agent:watch`
+  (the next cycle runs 5 minutes later and picks the rest up).
+- Onchain anchoring is optional: without `ANCHOR_KEYPAIR_BASE64` (see
+  `npm run anchor:keygen`) the agent publishes verdicts, logs
+  `anchor skipped … no ANCHOR_KEYPAIR_BASE64`, and the dashboard shows
+  "anchoring pending" instead of an explorer link — that is expected
+  keyless behaviour, not a failure.
 - Every screen showing CoinGecko data carries "Data by CoinGecko API"
   (dashboard header + footer).
 
@@ -121,6 +136,7 @@ Notes for judges:
 - 10 Dec: README gained the rules-required "How CoinGecko API is used" + "How Solana is used" sections; demo script drafted (`DEMO-SCRIPT.md` in the lane folder); live cycle running
 - 11 Dec: self-audit per-class review — found and fixed the Pro top-holders endpoint (was calling a non-existent path, so holder concentration had never loaded; correct `/top_holders` endpoint verified live), NaN-input grounding guard, memo symbol truncation; tests 22/22; dashboard screenshots added; Vercel deploy re-tested, still blocked on team re-authorization (repo-only link acceptable per rules)
 - 12 Dec: judge-proof audit — dashboard/APIs no longer 500 on a torn, non-array, or null-number verdict store (store validation + null-safe rendering shows "—" for unverifiable figures); watch agent survives an unwritable decision log instead of exiting fatal; `solana_<mint>` fallback prefix stripped so the RPC authority check no longer always-fails on those pools; negative upstream amounts excluded from scoring as unverifiable, never silently scored; tests 33/33
+- 12 Dec: submission-readiness pass — README accuracy corrected against the code (the `tsx` agent needs `.env` exported into the shell, while the Next.js dashboard loads `.env` itself; new-pool discovery is the keyless GeckoTerminal API, CoinGecko Pro supplies top-holders); in-repo judge walkthrough added (`docs/DEMO.md`); fresh-clone empty state, `npm run dev`, and a keyless live cycle (exit 0) all re-verified; tests 33/33, typecheck + production build clean
 - 13 Dec: demo video (≤3 min), submit-ready freeze; self-audit pass (mandatory) before the 14 Dec submit guard
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)
 
