@@ -57,7 +57,11 @@ export function verdictHash(v: Omit<Verdict, "id" | "verdictHash" | "anchorSigna
 export async function loadVerdicts(): Promise<Verdict[]> {
   try {
     const raw = await fs.readFile(storePath(), "utf8");
-    return JSON.parse(raw) as Verdict[];
+    const parsed: unknown = JSON.parse(raw);
+    // A torn/wrong-shape store must degrade to empty like unparseable JSON
+    // does: a non-array document crashed the dashboard (500 on .map) and
+    // broke /api/verdicts' {count, verdicts[]} contract.
+    return Array.isArray(parsed) ? (parsed as Verdict[]) : [];
   } catch {
     return [];
   }

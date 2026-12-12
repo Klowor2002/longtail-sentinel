@@ -7,6 +7,7 @@
   },
   "description": "LongTail Sentinel — a 24/7 autonomous watchdog agent for newly-minted Solana tokens. Built for the Solana Long Tail Hackathon (AI Agents track), 1–15 Dec 2026.",
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -23,7 +24,9 @@
     "dev": "next dev",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:install": "playwright install chromium"
   },
   "version": "0.1.0"
 }
