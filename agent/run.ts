@@ -235,4 +235,16 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+// Non-watch runs must exit explicitly: @solana/web3.js Connection objects
+// keep websocket/keep-alive handles open, so a finished one-shot cycle
+// otherwise hangs forever after "cycle done" (observed 12 Dec 2026 — the
+// process only died on an external timeout). A judge running
+// `npm run agent` must get their prompt back.
+void main()
+  .then(() => {
+    if (!WATCH) process.exit(0);
+  })
+  .catch((err) => {
+    console.error(`[sentinel] fatal: ${(err as Error).message}`);
+    process.exit(1);
+  });
