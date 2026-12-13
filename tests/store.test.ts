@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { verdictHash, upsertVerdict, loadVerdicts, type Verdict } from "../src/lib/store";
+import { verdictHash, planAnchor, upsertVerdict, loadVerdicts, type Verdict } from "../src/lib/store";
 import { appendDecision, appendDecisionSafe, loadDecisions, type Decision } from "../src/lib/decisionlog";
 
 function verdictBase(overrides: Partial<Verdict> = {}): Omit<Verdict, "id" | "verdictHash" | "anchorSignature"> {
@@ -37,6 +37,79 @@ test("verdictHash is deterministic and score-sensitive", () => {
   assert.equal(a, b);
   assert.notEqual(a, c);
   assert.match(a, /^[0-9a-f]{64}$/);
+});
+
+test("verdictHash ignores processing time but tracks figure moves (13 Dec audit)", () => {
+  // Regression: createdAt (set to now() on every cycle) was hashed, so an
+  // identical re-score produced a new hash each cycle — the stored anchor
+  // never matched the current card and the dashboard anchor flapped.
+  const a = verdictHash(verdictBase());
+  const later = verdictHash(verdictBase({ createdAt: "2026-12-04T00:00:00.000Z" }));
+  assert.equal(a, later, "same content, later processing time -> same hash");
+  assert.notEqual(a, verdictHash(verdictBase({ priceUsd: 0.02 })), "price move changes the hash");
+  assert.notEqual(a, verdictHash(verdictBase({ liquidityUsd: 999 })), "liquidity move changes the hash");
+});
+
+test("planAnchor: unchanged anchored verdict carries its signature; changes re-anchor", () => {
+  const hash = verdictHash(verdictBase());
+  const anchored: Verdict = { ...verdictBase(), id: "p-1", verdictHash: hash, anchorSignature: "sig-abc" };
+  assert.deepEqual(planAnchor(null, hash), { anchor: true, carrySignature: null });
+  assert.deepEqual(
+    planAnchor({ ...anchored, anchorSignature: null }, hash),
+    { anchor: true, carrySignature: null },
+    "unanchored previous verdict is retried",
+  );
+  assert.deepEqual(
+    planAnchor(anchored, hash),
+    { anchor: false, carrySignature: "sig-abc" },
+    "identical re-score keeps the live anchor instead of flapping to pending",
+  );
+  assert.deepEqual(
+    planAnchor(anchored, verdictHash(verdictBase({ score: 90 }))),
+    { anchor: true, carrySignature: null },
+    "changed content re-anchors so the memo hash matches the card",
+  );
+});
+
+test("re-upserting a pool moves its refreshed verdict to the front (freshest-first)", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-store-front-"));
+  const prev = process.env.SENTINEL_STORE_PATH;
+  process.env.SENTINEL_STORE_PATH = path.join(dir, "verdicts.json");
+  try {
+    const { saveVerdicts } = await import("../src/lib/store");
+    const mk = (pool: string, score: number): Verdict => ({
+      ...verdictBase({ poolAddress: pool }),
+      id: `${pool}-1`,
+      verdictHash: verdictHash(verdictBase({ poolAddress: pool, score })),
+      anchorSignature: null,
+      score,
+    });
+    await saveVerdicts([mk("PoolNewer111", 10), mk("PoolOlder222", 20)]);
+    await upsertVerdict(mk("PoolOlder222", 55));
+    const all = await loadVerdicts();
+    assert.equal(all.length, 2);
+    assert.equal(all[0].poolAddress, "PoolOlder222", "refreshed pool surfaces first");
+    assert.equal(all[0].score, 55);
+  } finally {
+    if (prev === undefined) delete process.env.SENTINEL_STORE_PATH;
+    else process.env.SENTINEL_STORE_PATH = prev;
+  }
+});
+
+test("loadVerdicts drops array entries inside the store array (13 Dec audit)", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-store-arrays-"));
+  const prev = process.env.SENTINEL_STORE_PATH;
+  process.env.SENTINEL_STORE_PATH = path.join(dir, "verdicts.json");
+  try {
+    const good: Verdict = { ...verdictBase(), id: "ok-1", verdictHash: verdictHash(verdictBase()), anchorSignature: null };
+    await fs.writeFile(process.env.SENTINEL_STORE_PATH, JSON.stringify([[1, 2, 3], good]), "utf8");
+    const loaded = await loadVerdicts();
+    assert.equal(loaded.length, 1, "nested-array junk entries dropped, real verdicts kept");
+    assert.equal(loaded[0].id, "ok-1");
+  } finally {
+    if (prev === undefined) delete process.env.SENTINEL_STORE_PATH;
+    else process.env.SENTINEL_STORE_PATH = prev;
+  }
 });
 
 test("concurrent upserts never lose a verdict (audit A-5)", async () => {

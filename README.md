@@ -98,7 +98,7 @@ npm run agent                 # one live scoring cycle; writes data/verdicts.jso
 npm run agent:watch           # same, every 5 minutes (or: npm run agent -- --watch)
 npm run dev                   # dashboard at http://localhost:3000
 npm run build && npm start    # production dashboard (npm start serves port 3000)
-npm test                      # offline unit tests, 34/34 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
+npm test                      # offline unit tests, 38/38 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
 npm run test:e2e:install      # one time: Playwright chromium for the browser smoke test
 npm run test:e2e              # Playwright E2E smoke (e2e/smoke.spec.ts): production build, seeded throwaway store, dashboard + /api/verdicts + /api/decisions (empty, seeded, malformed-store states)
 npm run typecheck             # tsc --noEmit
@@ -139,6 +139,7 @@ Notes for judges:
 - 11 Dec: self-audit per-class review — found and fixed the Pro top-holders endpoint (was calling a non-existent path, so holder concentration had never loaded; correct `/top_holders` endpoint verified live), NaN-input grounding guard, memo symbol truncation; tests 22/22; dashboard screenshots added; Vercel deploy re-tested, still blocked on team re-authorization (repo-only link acceptable per rules)
 - 12 Dec: judge-proof audit — dashboard/APIs no longer 500 on a torn, non-array, or null-number verdict store (store validation + null-safe rendering shows "—" for unverifiable figures); watch agent survives an unwritable decision log instead of exiting fatal; `solana_<mint>` fallback prefix stripped so the RPC authority check no longer always-fails on those pools; negative upstream amounts excluded from scoring as unverifiable, never silently scored; tests 33/33
 - 12 Dec: submission-readiness pass — README accuracy corrected against the code (the `tsx` agent needs `.env` exported into the shell, while the Next.js dashboard loads `.env` itself; new-pool discovery is the keyless GeckoTerminal API, CoinGecko Pro supplies top-holders); in-repo judge walkthrough added (`docs/DEMO.md`); fresh-clone empty state, `npm run dev`, and a keyless live cycle (exit 0) all re-verified; tests 33/33, typecheck + production build clean
+- 13 Dec: pre-submit audit on a fresh clone (tests/typecheck/build/Playwright E2E + two keyless live cycles, exit 0 with 429-skipped pools) — fixed the re-cycle anchor flap (verdict hash is content-only now; unchanged re-scores keep their anchor signature, hash changes re-anchor so the memo always matches the card), freshest-first feed ordering on refresh, a dashboard HTTP 500 on wrong-typed stored fields (numeric address/object score), and `.env.production` + store-tmp gitignore gaps; tests 38/38, Playwright E2E 5/5
 - 13 Dec: demo video (≤3 min), submit-ready freeze; self-audit pass (mandatory) before the 14 Dec submit guard
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)
 

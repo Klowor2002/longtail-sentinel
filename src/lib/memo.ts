@@ -26,8 +26,10 @@ export const ANCHOR_MIN_BALANCE_LAMPORTS = 10_000_000; // 0.01 SOL
 /**
  * Canonical memo payload. Short by design (legacy tx memo budget ~566 bytes):
  *   SENTINEL v1 <64-hex verdict hash> <BAND> <score> <SYMBOL>
- * The hash already commits to pool, token, score, price, liquidity, FDV and
- * verdict time (see verdictHash in store.ts) — the memo is the timestamp.
+ * The hash already commits to pool, token, score, price, liquidity and FDV
+ * (see verdictHash in store.ts; processing time excluded so an unchanged
+ * re-score keeps the same hash and its existing anchor) — the memo is the
+ * timestamp.
  */
 export function anchorMemoText(v: Pick<Verdict, "verdictHash" | "band" | "score" | "tokenSymbol">): string {
   // Audit A-3: a pathological symbol (>400 chars, or containing whitespace)
