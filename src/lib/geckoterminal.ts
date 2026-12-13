@@ -151,13 +151,28 @@ export async function fetchPoolDetail(poolAddress: string): Promise<PoolDetail> 
 }
 
 /** Parse a top_holders response into the top-10 share %. Null when absent.
- * Shape per CoinGecko docs: data.attributes.holders[].percentage (string). */
+ * Shape per CoinGecko docs: data.attributes.holders[].percentage (string).
+ * Final judge-readiness audit (13 Dec): malformed payloads must yield null,
+ * never throw — a null holder row used to crash on `.percentage`, a
+ * non-array `holders` on `.reduce`, and rows without a usable percentage
+ * silently summed as 0% (which the scorer would read as real, grounded
+ * "no concentration" data). Only finite percentages count; no usable rows
+ * at all means the share is unknown -> null. */
 export function parseTopHoldersShare(json: unknown): number | null {
-  const rows = (json as { data?: { attributes?: { holders?: Array<{ percentage?: string }> } } })
+  const rows = (json as { data?: { attributes?: { holders?: unknown } } })
     ?.data?.attributes?.holders;
-  if (!rows?.length) return null;
-  const total = rows.reduce((sum, r) => sum + Number(r.percentage ?? 0), 0);
-  return Number.isFinite(total) ? total : null;
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  let total = 0;
+  let usable = 0;
+  for (const row of rows) {
+    const pct = (row as { percentage?: unknown } | null)?.percentage;
+    if (pct === null || pct === undefined || pct === "") continue;
+    const n = Number(pct);
+    if (!Number.isFinite(n)) continue;
+    total += n;
+    usable++;
+  }
+  return usable > 0 ? total : null;
 }
 
 /** CoinGecko Pro onchain top-holders — Analyst-plan endpoint, key required.

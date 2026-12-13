@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractBaseTokenAddress } from "../src/lib/geckoterminal";
+import { extractBaseTokenAddress, parseTopHoldersShare } from "../src/lib/geckoterminal";
 
 const WITH_SYMBOL = (over: Record<string, unknown>) => ({
   id: `id-${Math.random()}`,
@@ -33,4 +33,27 @@ test("no usable source yields empty string (pool is then skipped upstream)", () 
   assert.equal(extractBaseTokenAddress("", []), "");
   assert.equal(extractBaseTokenAddress(undefined, undefined), "");
   assert.equal(extractBaseTokenAddress("", [{ id: "solana_" }]), "");
+});
+
+test("parseTopHoldersShare tolerates malformed rows and non-array holders (final audit 13 Dec)", () => {
+  // Regression: a null holder row threw on `.percentage` and a string
+  // `holders` threw on `.reduce` — the parser contract is "null when
+  // absent", never throw (the Pro caller caught it, but only after a
+  // wasted 3s retry and a misleading fetch-error log).
+  const wrap = (holders: unknown) => ({ data: { attributes: { holders } } });
+  assert.equal(parseTopHoldersShare(wrap([null, { percentage: "10" }, undefined, 42])), 10);
+  assert.equal(parseTopHoldersShare(wrap("nope")), null);
+  assert.equal(parseTopHoldersShare(wrap({ percentage: "10" })), null);
+  assert.equal(parseTopHoldersShare(null), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: "garbage" }, { percentage: "2.5" }])), 2.5);
+});
+
+test("parseTopHoldersShare returns null when no row carries a usable percentage (final audit 13 Dec)", () => {
+  // Regression: missing/null percentages summed as 0, which the scorer
+  // reads as grounded "top-10 own 0%" data — false precision. Unknown
+  // concentration must stay null (verdict marked ungrounded), while a
+  // genuine "0" percentage is real data and still counts.
+  const wrap = (holders: unknown) => ({ data: { attributes: { holders } } });
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: null }, {}, { percentage: "" }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: "0" }])), 0);
 });

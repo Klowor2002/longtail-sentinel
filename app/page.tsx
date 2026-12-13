@@ -55,7 +55,8 @@ export default async function Home() {
         <p style={{ margin: "0 0 4px", color: "#8b949e" }}>
           A 24/7 autonomous watchdog for newly-minted Solana tokens. It watches new
           pools, scores rug risk from live market data + onchain authority checks,
-          and anchors every verdict onchain — every number traceable to its source.
+          and timestamps verdict hashes with Solana devnet memos (when an anchor
+          keypair is configured) — every number traceable to its source.
         </p>
         <p style={{ margin: "0 0 24px", color: "#8b949e", fontSize: 13 }}>
           Data by CoinGecko API · Solana mainnet authority checks · Built for the
