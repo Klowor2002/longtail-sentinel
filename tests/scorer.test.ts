@@ -100,6 +100,21 @@ test("NaN inputs mark the score ungrounded, never silently zero (audit A-4)", ()
   assert.ok(Number.isFinite(r.score));
 });
 
+test("negative liquidity/volume/holder inputs are unverifiable and excluded (audit 12 Dec)", () => {
+  // Regression: negatives are finite, so they passed the A-4 NaN guard and
+  // tripped the `<` branches — "$-5,000 liquidity" collected 25 pts with
+  // grounded=true, contradicting the "excluded from score" note.
+  const r = scoreToken({
+    pool: pool({ reserveUsd: -5000, h24VolumeUsd: -1 }),
+    authorities: REVOKED,
+    topHoldersSharePct: -40,
+  });
+  assert.equal(r.score, 0);
+  assert.equal(r.grounded, false);
+  assert.ok(r.reasons.some((x) => x.includes("Unverifiable input")));
+  assert.ok(!r.reasons.some((x) => x.includes("$-5,000")));
+});
+
 import { parseTopHoldersShare } from "../src/lib/geckoterminal";
 
 test("top_holders response parses to top-10 share (audit 11 Dec endpoint fix)", () => {

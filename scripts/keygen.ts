@@ -26,8 +26,14 @@ async function main(): Promise<void> {
     env += line + "\n";
   }
   await fs.writeFile(ENV_PATH, env, { mode: 0o600 });
+  // `mode` only applies on creation; tighten a pre-existing .env (e.g. one
+  // just copied from .env.example at 644) now that it holds a secret.
+  await fs.chmod(ENV_PATH, 0o600).catch(() => {});
   console.log(`anchor keypair generated (devnet-only). pubkey: ${kp.publicKey.toBase58()}`);
   console.log(`secret stored in .env as ANCHOR_KEYPAIR_BASE64 (never committed).`);
 }
 
-void main();
+void main().catch((err) => {
+  console.error(`anchor:keygen failed: ${(err as Error).message}`);
+  process.exit(1);
+});

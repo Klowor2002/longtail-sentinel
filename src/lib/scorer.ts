@@ -27,10 +27,20 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   // 0. Non-finite inputs (audit A-4): Number("garbage") upstream is NaN, and
   // every NaN comparison is false — without this guard a NaN liquidity/volume
   // silently scores 0 while grounded stays true. Name it, never hide it.
+  // Judge-proof audit (12 Dec): negative amounts are unverifiable too, and
+  // unlike NaN they DO trip the `<` comparisons below — a negative liquidity
+  // collected the full 25 pts (reason: "Liquidity only $-5,000") while
+  // grounded stayed true, contradicting the "excluded from score" note.
+  // Bad inputs are excluded from their branches, not just flagged.
+  const reserveBad = !Number.isFinite(pool.reserveUsd) || pool.reserveUsd < 0;
+  const volumeBad = !Number.isFinite(pool.h24VolumeUsd) || pool.h24VolumeUsd < 0;
+  const holdersBad =
+    topHoldersSharePct !== null &&
+    (!Number.isFinite(topHoldersSharePct) || topHoldersSharePct < 0);
   const badInputs: string[] = [];
-  if (!Number.isFinite(pool.reserveUsd)) badInputs.push("liquidity");
-  if (!Number.isFinite(pool.h24VolumeUsd)) badInputs.push("24h volume");
-  if (topHoldersSharePct !== null && !Number.isFinite(topHoldersSharePct)) {
+  if (reserveBad) badInputs.push("liquidity");
+  if (volumeBad) badInputs.push("24h volume");
+  if (holdersBad) {
     badInputs.push("holder concentration");
   }
   if (!Number.isFinite(new Date(pool.createdAt).getTime())) badInputs.push("pool creation time");
@@ -40,13 +50,13 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   }
 
   // 1. Liquidity — thin pools are the classic rug setup (max 25 pts).
-  if (pool.reserveUsd < 1_000) {
+  if (!reserveBad && pool.reserveUsd < 1_000) {
     score += 25;
     reasons.push(`Liquidity only $${pool.reserveUsd.toLocaleString()} — below $1k, exit is nearly impossible`);
-  } else if (pool.reserveUsd < 10_000) {
+  } else if (!reserveBad && pool.reserveUsd < 10_000) {
     score += 15;
     reasons.push(`Liquidity $${pool.reserveUsd.toLocaleString()} — thin, under $10k`);
-  } else if (pool.reserveUsd < 50_000) {
+  } else if (!reserveBad && pool.reserveUsd < 50_000) {
     score += 5;
     reasons.push(`Liquidity $${pool.reserveUsd.toLocaleString()} — modest, under $50k`);
   }
@@ -72,7 +82,7 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   }
 
   // 4. Holder concentration (15 pts) — Pro endpoint; skipped honestly until key lands.
-  if (topHoldersSharePct !== null) {
+  if (topHoldersSharePct !== null && !holdersBad) {
     if (topHoldersSharePct > 50) {
       score += 15;
       reasons.push(`Top-10 holders own ${topHoldersSharePct.toFixed(1)}% — concentrated`);
@@ -86,7 +96,7 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   }
 
   // 5. Volume vs liquidity — wash-trading smell (10 pts).
-  if (pool.reserveUsd > 0 && pool.h24VolumeUsd > pool.reserveUsd * 20) {
+  if (!reserveBad && !volumeBad && pool.reserveUsd > 0 && pool.h24VolumeUsd > pool.reserveUsd * 20) {
     score += 10;
     reasons.push(
       `24h volume $${pool.h24VolumeUsd.toLocaleString()} is >20x liquidity — possible wash trading`,

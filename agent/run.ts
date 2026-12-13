@@ -20,7 +20,7 @@ import {
 import { checkMintAuthorities } from "../src/lib/solana";
 import { scoreToken } from "../src/lib/scorer";
 import { findVerdictByPool, upsertVerdict, verdictHash, type Verdict } from "../src/lib/store";
-import { appendDecision } from "../src/lib/decisionlog";
+import { appendDecisionSafe } from "../src/lib/decisionlog";
 import {
   DEVNET_RPC_URL,
   anchorVerdict,
@@ -100,13 +100,13 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
       verdictHash: v.verdictHash,
     } as const;
     if (!prev) {
-      await appendDecision({
+      await appendDecisionSafe({
         ...logBase,
         type: "verdict_new",
         detail: `first verdict for ${v.tokenSymbol}: ${v.score}/100 ${v.band}`,
       });
     } else if (prev.band !== v.band) {
-      await appendDecision({
+      await appendDecisionSafe({
         ...logBase,
         type: "band_change",
         prevBand: prev.band,
@@ -115,7 +115,7 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
     }
     if (v.band === "HIGH" && prev?.band !== "HIGH") {
       ctx.alertCount++;
-      await appendDecision({
+      await appendDecisionSafe({
         ...logBase,
         type: "alert_high",
         detail: `HIGH risk: ${v.tokenSymbol} scored ${v.score}/100 — ${v.reasons[0] ?? "see verdict"}`,
@@ -153,7 +153,7 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
           const sig = await anchorVerdict(anchorConn, payer, v);
           v.anchorSignature = sig;
           await upsertVerdict(v);
-          await appendDecision({
+          await appendDecisionSafe({
             ...logBase,
             type: "anchor",
             detail: `verdict hash anchored on devnet: ${sig} (explorer: https://explorer.solana.com/tx/${sig}?cluster=devnet)`,
@@ -161,7 +161,7 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
           console.log(`[sentinel] anchored ${v.tokenSymbol} ${v.verdictHash.slice(0, 12)}… -> ${sig}`);
         }
       } catch (err) {
-        await appendDecision({
+        await appendDecisionSafe({
           ...logBase,
           type: "anchor_failed",
           detail: `anchor failed for ${v.tokenSymbol}: ${(err as Error).message} — verdict kept, retry next cycle`,
@@ -189,7 +189,7 @@ async function runCycle(): Promise<void> {
     pools = await fetchNewSolanaPools(10);
   } catch (err) {
     console.error(`[sentinel] new-pools fetch failed: ${(err as Error).message}`);
-    await appendDecision({
+    await appendDecisionSafe({
       ts: new Date().toISOString(),
       type: "cycle_summary",
       detail: `cycle aborted: new-pools fetch failed (${(err as Error).message})`,
@@ -204,7 +204,7 @@ async function runCycle(): Promise<void> {
     await Promise.allSettled(batch.map((p) => processPool(p, ctx)));
   }
 
-  await appendDecision({
+  await appendDecisionSafe({
     ts: new Date().toISOString(),
     type: "cycle_summary",
     detail: `cycle complete: ${pools.length} pools seen, ${ctx.scoredCount} scored, ${ctx.skippedCount} skipped, ${ctx.alertCount} new HIGH alerts`,
@@ -231,7 +231,14 @@ async function main(): Promise<void> {
   await guardedCycle();
   if (WATCH) {
     console.log(`[sentinel] watch mode: next cycle in ${CYCLE_MS / 60000} min`);
-    setInterval(() => void guardedCycle(), CYCLE_MS);
+    // A crashed cycle must never kill the 24/7 watch process (unhandled
+    // rejection): log it and let the next tick retry. One-shot runs still
+    // exit 1 on an unexpected fatal via the .catch below.
+    setInterval(() => {
+      void guardedCycle().catch((err) =>
+        console.error(`[sentinel] cycle crashed (watch continues): ${(err as Error).message}`),
+      );
+    }, CYCLE_MS);
   }
 }
 
