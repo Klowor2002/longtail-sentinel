@@ -36,7 +36,7 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   const volumeBad = !Number.isFinite(pool.h24VolumeUsd) || pool.h24VolumeUsd < 0;
   const holdersBad =
     topHoldersSharePct !== null &&
-    (!Number.isFinite(topHoldersSharePct) || topHoldersSharePct < 0);
+    (!Number.isFinite(topHoldersSharePct) || topHoldersSharePct < 0 || topHoldersSharePct > 100);
   const badInputs: string[] = [];
   if (reserveBad) badInputs.push("liquidity");
   if (volumeBad) badInputs.push("24h volume");

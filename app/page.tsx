@@ -23,9 +23,19 @@ const DECISION_LABEL: Record<Decision["type"], string> = {
 // entry, so a hand-edited/legacy record can carry e.g. a numeric tokenAddress
 // or an object score — `.slice` on those used to 500 the whole dashboard and
 // object React children throw too. Render placeholders for anything that is
-// not the expected primitive instead of trusting the cast.
+// not the expected primitive instead of trusting the cast. Lookups use
+// Object.hasOwn, not `in`/direct indexing: a stored band/type of
+// "__proto__"/"constructor"/"toString" otherwise resolves through
+// Object.prototype to a non-string style/label value and HTTP 500s the
+// whole dashboard (judge-probe review, 13 Dec, reproduced per-key).
 const bandColor = (band: unknown): string =>
-  typeof band === "string" && band in BAND_COLOR ? BAND_COLOR[band as Verdict["band"]] : "#8b949e";
+  typeof band === "string" && Object.hasOwn(BAND_COLOR, band)
+    ? BAND_COLOR[band as Verdict["band"]]
+    : "#8b949e";
+const decisionLabel = (type: unknown): string =>
+  typeof type === "string" && Object.hasOwn(DECISION_LABEL, type)
+    ? DECISION_LABEL[type as Decision["type"]]
+    : "DECISION";
 const bandLabel = (band: unknown): string => (typeof band === "string" && band ? band : "UNKNOWN");
 const scoreLabel = (score: unknown): string =>
   typeof score === "number" && Number.isFinite(score) ? String(score) : "—";
@@ -215,7 +225,7 @@ export default async function Home() {
                   marginRight: 10,
                 }}
               >
-                {DECISION_LABEL[d.type] ?? "DECISION"}
+                {decisionLabel(d.type)}
               </span>
               {d.detail}
               {formatTimestamp(d.ts) && (
