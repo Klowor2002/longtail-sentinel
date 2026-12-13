@@ -81,7 +81,7 @@ keypair the card reads "Onchain anchoring pending (devnet)" — expected.
 ## 5. Offline checks
 
 ```bash
-npm test            # 41/41 offline unit tests
+npm test            # 47/47 offline unit tests
 npm run typecheck   # tsc --noEmit
 npm run build       # production build
 ```
@@ -94,4 +94,4 @@ npm run build       # production build
 | Only some pools scored, rest `HTTP 429` | Keyless GeckoTerminal rate limit. The cycle still completes (exit 0). Wait a minute and re-run `npm run agent`, or use `npm run agent:watch` (repeats every 5 minutes). |
 | `anchor skipped …` lines, no explorer links | No `ANCHOR_KEYPAIR_BASE64` in the shell environment. Run `npm run anchor:keygen`, then re-export `.env` (step 2). |
 | Port 3000 already in use | `npm run dev -- -p 3100` (or any free port), then open that URL. |
-| Holder concentration "unavailable" in every verdict | Expected without `COINGECKO_API_KEY`; the verdict says so explicitly (`grounded=false`). |
+| Holder concentration "unavailable" in every verdict | Expected without `COINGECKO_API_KEY`; the verdict says so explicitly (`grounded=false`). With a key, a partial top-holders payload instead reads "Holder concentration partial this cycle (x/y holder rows usable)" — excluded from the score, never shown as a grounded %. |

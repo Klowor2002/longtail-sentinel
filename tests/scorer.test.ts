@@ -129,3 +129,62 @@ test("top_holders response parses to top-10 share (audit 11 Dec endpoint fix)", 
   assert.equal(parseTopHoldersShare({ data: { attributes: { holders: [] } } }), null);
   assert.equal(parseTopHoldersShare({}), null);
 });
+
+test("partial holder status is excluded and ungrounded even if a share is passed (Capy Review medium, PR #8)", () => {
+  // Defence in depth behind the parser: if any caller passes a number
+  // alongside status "partial", the scorer must not add concentration
+  // points, must not quote the % as a grounded top-10 fact, and must
+  // mark the verdict ungrounded with a partial-labelled reason.
+  const r = scoreToken({
+    pool: pool(),
+    authorities: REVOKED,
+    topHoldersSharePct: 55,
+    topHoldersStatus: "partial",
+    topHoldersUsableRows: 1,
+    topHoldersTotalRows: 10,
+  });
+  assert.equal(r.score, 0);
+  assert.equal(r.grounded, false);
+  assert.ok(r.reasons.some((x) => x.includes("Holder concentration partial")));
+  assert.ok(r.reasons.some((x) => x.includes("(1/10 holder rows usable)")));
+  assert.ok(!r.reasons.some((x) => x.includes("Top-10 holders own")));
+});
+
+test("partial holder status with null share is labelled partial; complete status still grounds", () => {
+  const partial = scoreToken({
+    pool: pool(),
+    authorities: REVOKED,
+    topHoldersSharePct: null,
+    topHoldersStatus: "partial",
+    topHoldersUsableRows: 9,
+    topHoldersTotalRows: 10,
+  });
+  assert.equal(partial.grounded, false);
+  assert.ok(partial.reasons.some((x) => x.includes("Holder concentration partial")));
+  assert.ok(!partial.reasons.some((x) => x.includes("Holder concentration unavailable")));
+
+  const complete = scoreToken({
+    pool: pool(),
+    authorities: REVOKED,
+    topHoldersSharePct: 62,
+    topHoldersStatus: "complete",
+    topHoldersUsableRows: 10,
+    topHoldersTotalRows: 10,
+  });
+  assert.equal(complete.score, 15);
+  assert.equal(complete.grounded, true);
+  assert.ok(complete.reasons.some((x) => x.includes("Top-10 holders own 62.0%")));
+});
+
+test("holder share over 100% is unverifiable and excluded (Capy Review medium, PR #8)", () => {
+  const r = scoreToken({
+    pool: pool(),
+    authorities: REVOKED,
+    topHoldersSharePct: 120,
+    topHoldersStatus: "complete",
+  });
+  assert.equal(r.score, 0);
+  assert.equal(r.grounded, false);
+  assert.ok(r.reasons.some((x) => x.includes("Unverifiable input")));
+  assert.ok(!r.reasons.some((x) => x.includes("Top-10 holders own")));
+});

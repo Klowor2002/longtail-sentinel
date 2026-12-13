@@ -150,29 +150,65 @@ export async function fetchPoolDetail(poolAddress: string): Promise<PoolDetail> 
   };
 }
 
-/** Parse a top_holders response into the top-10 share %. Null when absent.
+export type TopHoldersStatus = "complete" | "partial" | "unavailable";
+
+export interface TopHoldersResult {
+  /** Top-holders share %. Non-null ONLY when status is "complete" — a
+   * partial payload never yields a share the scorer could treat as grounded. */
+  sharePct: number | null;
+  status: TopHoldersStatus;
+  usableRows: number;
+  totalRows: number;
+}
+
+const UNAVAILABLE_TOP_HOLDERS: TopHoldersResult = {
+  sharePct: null,
+  status: "unavailable",
+  usableRows: 0,
+  totalRows: 0,
+};
+
+/** Parse a top_holders response, classifying completeness honestly.
  * Shape per CoinGecko docs: data.attributes.holders[].percentage (string).
- * Final judge-readiness audit (13 Dec): malformed payloads must yield null,
- * never throw — a null holder row used to crash on `.percentage`, a
- * non-array `holders` on `.reduce`, and rows without a usable percentage
- * silently summed as 0% (which the scorer would read as real, grounded
- * "no concentration" data). Only finite percentages count; no usable rows
- * at all means the share is unknown -> null. */
-export function parseTopHoldersShare(json: unknown): number | null {
+ * Final judge-readiness audit (13 Dec): malformed payloads must never throw
+ * — a null holder row used to crash on `.percentage` and a non-array
+ * `holders` on `.reduce`.
+ * Capy Review medium on PR #8 (13 Dec): the follow-up "sum the usable rows"
+ * rule was still wrong — with 1 of 10 rows usable it returned that row's
+ * percentage as the top-10 share, and the scorer presented it as grounded
+ * "no concentration" data (a truncated payload flattered the score).
+ * Completeness is now all-or-nothing over the returned rows: every row
+ * must carry a usable percentage (a finite number or numeric string in
+ * [0, 100]; booleans/objects/null/garbage/negatives are not coerced), and
+ * the total must not exceed 100%. Any shortfall is "partial" with a null
+ * share — the scorer excludes it and marks the verdict ungrounded — while
+ * a missing/non-array/empty payload is "unavailable". A genuine "0" row
+ * is usable data and still sums as a complete 0. */
+export function parseTopHolders(json: unknown): TopHoldersResult {
   const rows = (json as { data?: { attributes?: { holders?: unknown } } })
     ?.data?.attributes?.holders;
-  if (!Array.isArray(rows) || rows.length === 0) return null;
+  if (!Array.isArray(rows) || rows.length === 0) return { ...UNAVAILABLE_TOP_HOLDERS };
   let total = 0;
   let usable = 0;
   for (const row of rows) {
     const pct = (row as { percentage?: unknown } | null)?.percentage;
-    if (pct === null || pct === undefined || pct === "") continue;
+    if (typeof pct !== "number" && typeof pct !== "string") continue;
+    if (typeof pct === "string" && pct.trim() === "") continue;
     const n = Number(pct);
-    if (!Number.isFinite(n)) continue;
+    if (!Number.isFinite(n) || n < 0 || n > 100) continue;
     total += n;
     usable++;
   }
-  return usable > 0 ? total : null;
+  if (usable !== rows.length || total > 100 + 1e-9) {
+    return { sharePct: null, status: "partial", usableRows: usable, totalRows: rows.length };
+  }
+  return { sharePct: total, status: "complete", usableRows: usable, totalRows: rows.length };
+}
+
+/** Top-10 share % or null. Null covers BOTH unavailable and partial
+ * payloads — callers that need the distinction use parseTopHolders. */
+export function parseTopHoldersShare(json: unknown): number | null {
+  return parseTopHolders(json).sharePct;
 }
 
 /** CoinGecko Pro onchain top-holders — Analyst-plan endpoint, key required.
@@ -183,25 +219,26 @@ export async function fetchTopHoldersPro(
   network: "solana",
   tokenAddress: string,
   apiKey: string,
-): Promise<number | null> {
+): Promise<TopHoldersResult> {
   const url = `${CG_PRO_BASE}/onchain/networks/${network}/tokens/${tokenAddress}/top_holders?holders=10`;
   // Best-effort by contract: a holders failure degrades the verdict to
   // grounded=false, it must never throw and skip the pool. Egress here is
   // flaky (11 Dec probe: ~40% UND_ERR_SOCKET on this endpoint while BONK
-  // returned 200) — one retry, then null.
+  // returned 200) — one retry, then unavailable. A truncated body fails
+  // res.json() and lands in the same unavailable path via the catch.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetchJson(url, { accept: "application/json", "x-cg-pro-api-key": apiKey });
-      if (res.ok) return parseTopHoldersShare(await res.json());
+      if (res.ok) return parseTopHolders(await res.json());
       console.log(`[sentinel] top_holders HTTP ${res.status} for ${tokenAddress.slice(0, 8)}…`);
-      if (res.status === 404) return null; // token not indexed yet — retry won't help
+      if (res.status === 404) return { ...UNAVAILABLE_TOP_HOLDERS }; // token not indexed yet — retry won't help
     } catch (err) {
       console.log(`[sentinel] top_holders fetch error for ${tokenAddress.slice(0, 8)}…: ${(err as Error).message}`);
       // fall through to retry
     }
     if (attempt === 0) await new Promise((r) => setTimeout(r, 3_000));
   }
-  return null;
+  return { ...UNAVAILABLE_TOP_HOLDERS };
 }
 
 /** Public v3 SOL price (keyless) — used as a sanity cross-check. */

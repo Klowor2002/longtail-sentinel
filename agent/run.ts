@@ -16,6 +16,7 @@ import {
   fetchTopHoldersPro,
   fetchSolPriceUsd,
   type NewPool,
+  type TopHoldersResult,
 } from "../src/lib/geckoterminal";
 import { checkMintAuthorities } from "../src/lib/solana";
 import { scoreToken } from "../src/lib/scorer";
@@ -57,11 +58,18 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
     } catch (err) {
       console.log(`[sentinel] RPC check failed for ${detail.baseTokenSymbol}: ${(err as Error).message}`);
     }
-    const topHolders =
+    const topHolders: TopHoldersResult =
       CG_KEY && detail.baseTokenAddress
         ? await fetchTopHoldersPro("solana", detail.baseTokenAddress, CG_KEY)
-        : null;
-    const scored = scoreToken({ pool: detail, authorities, topHoldersSharePct: topHolders });
+        : { sharePct: null, status: "unavailable", usableRows: 0, totalRows: 0 };
+    const scored = scoreToken({
+      pool: detail,
+      authorities,
+      topHoldersSharePct: topHolders.sharePct,
+      topHoldersStatus: topHolders.status,
+      topHoldersUsableRows: topHolders.usableRows,
+      topHoldersTotalRows: topHolders.totalRows,
+    });
     const base: Omit<Verdict, "id" | "verdictHash" | "anchorSignature"> = {
       poolAddress: detail.poolAddress,
       tokenSymbol: detail.baseTokenSymbol,
@@ -76,7 +84,7 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
       h24Txns: detail.h24Txns,
       mintAuthority: authorities?.mintAuthority ?? null,
       freezeAuthority: authorities?.freezeAuthority ?? null,
-      topHoldersSharePct: topHolders,
+      topHoldersSharePct: topHolders.sharePct,
       sourceUrl: detail.sourceUrl,
       createdAt: new Date().toISOString(),
     };

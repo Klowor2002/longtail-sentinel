@@ -27,9 +27,9 @@ before recording (the install beat is shown, not waited on live).
 
 - **Show:** terminal. Run `npm test`, then `npm run typecheck`, then
   `npm run build`.
-- **Say:** "No API key anywhere. `npm ci`, then 41 offline tests, typecheck,
+- **Say:** "No API key anywhere. `npm ci`, then 47 offline tests, typecheck,
   and the production build — all pass keyless."
-- **On screen (expected):** `tests 41 / pass 41 / fail 0`; build route table
+- **On screen (expected):** `tests 47 / pass 47 / fail 0`; build route table
   with `/`, `/api/verdicts`, `/api/decisions`.
 
 ### [0:50–1:25] One live agent cycle
