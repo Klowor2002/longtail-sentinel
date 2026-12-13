@@ -98,7 +98,7 @@ npm run agent                 # one live scoring cycle; writes data/verdicts.jso
 npm run agent:watch           # same, every 5 minutes (or: npm run agent -- --watch)
 npm run dev                   # dashboard at http://localhost:3000
 npm run build && npm start    # production dashboard (npm start serves port 3000)
-npm test                      # offline unit tests, 41/41 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
+npm test                      # offline unit tests, 47/47 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
 npm run test:e2e:install      # one time: Playwright chromium for the browser smoke test
 npm run test:e2e              # Playwright E2E smoke (e2e/smoke.spec.ts): production build, seeded throwaway store, dashboard + /api/verdicts + /api/decisions (empty, seeded, malformed-store states)
 npm run typecheck             # tsc --noEmit
@@ -106,7 +106,10 @@ npm run typecheck             # tsc --noEmit
 
 Without `COINGECKO_API_KEY` the agent runs on the keyless GeckoTerminal API +
 CoinGecko public v3 and marks holder concentration as pending. With the key it
-uses the Pro onchain top-holders endpoint.
+uses the Pro onchain top-holders endpoint — and only a complete payload counts
+as grounded holder data: a partial payload (any unusable holder row) is
+excluded from the score, labelled “partial”, and marks the verdict
+`grounded=false`, never presented as a grounded concentration figure.
 
 Notes for judges:
 
@@ -144,6 +147,7 @@ Notes for judges:
 - 12 Dec: submission-readiness pass — README accuracy corrected against the code (the `tsx` agent needs `.env` exported into the shell, while the Next.js dashboard loads `.env` itself; new-pool discovery is the keyless GeckoTerminal API, CoinGecko Pro supplies top-holders); in-repo judge walkthrough added (`docs/DEMO.md`); fresh-clone empty state, `npm run dev`, and a keyless live cycle (exit 0) all re-verified; tests 33/33, typecheck + production build clean
 - 13 Dec: pre-submit audit on a fresh clone (tests/typecheck/build/Playwright E2E + two keyless live cycles, exit 0 with 429-skipped pools) — fixed the re-cycle anchor flap (verdict hash is content-only now; unchanged re-scores keep their anchor signature, hash changes re-anchor so the memo always matches the card), freshest-first feed ordering on refresh, a dashboard HTTP 500 on wrong-typed stored fields (numeric address/object score), and `.env.production` + store-tmp gitignore gaps; tests 38/38, Playwright E2E 5/5
 - 13 Dec: FINAL judge-readiness pass (fresh clone exactly as a judge runs it: `npm ci` + `npm test` + typecheck + production build + keyless live cycle, all exit 0 with no API key in the environment) — fixed malformed top-holders payloads throwing in the parser (null holder rows / non-array `holders` now yield null, and rows without a usable percentage no longer sum to a false grounded 0%), non-string memo symbols/hashes throwing in the anchor builder (now degrade to placeholders), and the dashboard/metadata “anchors every verdict” overclaim (anchoring is devnet-memo when an anchor keypair is configured; keyless cards show pending); in-repo ≤3-minute demo script added (`DEMO-SCRIPT.md`); tests 41/41, Playwright E2E 5/5
+- 13 Dec: Capy Review medium on PR #8 fixed — incomplete top-holder totals are no longer treated as grounded concentration (`parseTopHolders` returns a share only for a complete payload; partial payloads are `null`/“partial”, excluded from scoring with `grounded=false`, with parser + scorer regression tests); submission-pack pitch now says anchoring is optional; tests 47/47, Playwright E2E 5/5, keyless live cycle exit 0 on the fix branch
 - 13 Dec: demo video (≤3 min), submit-ready freeze; self-audit pass (mandatory) before the 14 Dec submit guard
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)
 

@@ -2,13 +2,19 @@
 // every point is explainable in the verdict — no invented figures, no LLM vibes.
 // Score 0–100 (higher = riskier). Bands: 0–29 LOW, 30–59 MEDIUM, 60+ HIGH.
 
-import type { PoolDetail } from "./geckoterminal";
+import type { PoolDetail, TopHoldersStatus } from "./geckoterminal";
 import type { MintAuthorities } from "./solana";
 
 export interface ScoreInput {
   pool: PoolDetail;
   authorities: MintAuthorities | null; // null = RPC check unavailable (score notes it)
   topHoldersSharePct: number | null; // top-10 share, null until Pro key lands
+  /** Completeness of the holder payload. Defaults derive from the share
+   * (non-null = complete, null = unavailable) for legacy callers; the agent
+   * passes the parser's status so a partial payload is labelled partial. */
+  topHoldersStatus?: TopHoldersStatus;
+  topHoldersUsableRows?: number;
+  topHoldersTotalRows?: number;
 }
 
 export interface ScoreBreakdown {
@@ -19,7 +25,8 @@ export interface ScoreBreakdown {
 }
 
 export function scoreToken(input: ScoreInput): ScoreBreakdown {
-  const { pool, authorities, topHoldersSharePct } = input;
+  const { pool, authorities, topHoldersSharePct, topHoldersStatus, topHoldersUsableRows, topHoldersTotalRows } =
+    input;
   let score = 0;
   const reasons: string[] = [];
   let grounded = true;
@@ -36,7 +43,7 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   const volumeBad = !Number.isFinite(pool.h24VolumeUsd) || pool.h24VolumeUsd < 0;
   const holdersBad =
     topHoldersSharePct !== null &&
-    (!Number.isFinite(topHoldersSharePct) || topHoldersSharePct < 0);
+    (!Number.isFinite(topHoldersSharePct) || topHoldersSharePct < 0 || topHoldersSharePct > 100);
   const badInputs: string[] = [];
   if (reserveBad) badInputs.push("liquidity");
   if (volumeBad) badInputs.push("24h volume");
@@ -82,7 +89,21 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   }
 
   // 4. Holder concentration (15 pts) — Pro endpoint; skipped honestly until key lands.
-  if (topHoldersSharePct !== null && !holdersBad) {
+  // Capy Review medium on PR #8 (13 Dec): a partial payload must never be
+  // presented as grounded concentration, even if a caller passes a number
+  // alongside the partial status — excluded from score, labelled partial.
+  const holderStatus: TopHoldersStatus =
+    topHoldersStatus ?? (topHoldersSharePct !== null ? "complete" : "unavailable");
+  if (holderStatus === "partial") {
+    grounded = false;
+    const rowsLabel =
+      Number.isInteger(topHoldersUsableRows) && Number.isInteger(topHoldersTotalRows)
+        ? ` (${topHoldersUsableRows}/${topHoldersTotalRows} holder rows usable)`
+        : "";
+    reasons.push(
+      `Holder concentration partial this cycle${rowsLabel} — excluded from score, not treated as grounded`,
+    );
+  } else if (topHoldersSharePct !== null && !holdersBad) {
     if (topHoldersSharePct > 50) {
       score += 15;
       reasons.push(`Top-10 holders own ${topHoldersSharePct.toFixed(1)}% — concentrated`);
