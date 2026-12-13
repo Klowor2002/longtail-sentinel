@@ -39,13 +39,17 @@ test("parseTopHoldersShare tolerates malformed rows and non-array holders (final
   // Regression: a null holder row threw on `.percentage` and a string
   // `holders` threw on `.reduce` — the parser contract is "null when
   // absent", never throw (the Pro caller caught it, but only after a
-  // wasted 3s retry and a misleading fetch-error log).
+  // wasted 3s retry and a misleading fetch-error log). Any unusable row
+  // makes the whole share null (review round 1 on PR #7: a partial
+  // subtotal reaching the scorer as complete data would suppress its
+  // "Holder concentration unavailable" warning and report grounded=true).
   const wrap = (holders: unknown) => ({ data: { attributes: { holders } } });
-  assert.equal(parseTopHoldersShare(wrap([null, { percentage: "10" }, undefined, 42])), 10);
+  assert.equal(parseTopHoldersShare(wrap([null, { percentage: "10" }, undefined, 42])), null);
   assert.equal(parseTopHoldersShare(wrap("nope")), null);
   assert.equal(parseTopHoldersShare(wrap({ percentage: "10" })), null);
   assert.equal(parseTopHoldersShare(null), null);
-  assert.equal(parseTopHoldersShare(wrap([{ percentage: "garbage" }, { percentage: "2.5" }])), 2.5);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: "garbage" }, { percentage: "2.5" }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: "2.5" }, { percentage: "10" }])), 12.5);
 });
 
 test("parseTopHoldersShare returns null when no row carries a usable percentage (final audit 13 Dec)", () => {

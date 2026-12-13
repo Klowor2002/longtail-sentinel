@@ -156,23 +156,23 @@ export async function fetchPoolDetail(poolAddress: string): Promise<PoolDetail> 
  * never throw — a null holder row used to crash on `.percentage`, a
  * non-array `holders` on `.reduce`, and rows without a usable percentage
  * silently summed as 0% (which the scorer would read as real, grounded
- * "no concentration" data). Only finite percentages count; no usable rows
- * at all means the share is unknown -> null. */
+ * "no concentration" data). Any row without a finite percentage makes the
+ * whole share unknown -> null: a partial subtotal must never reach the
+ * scorer as complete grounded data and suppress its "Holder concentration
+ * unavailable" warning (review round 1, PR #7). A genuine "0" still counts. */
 export function parseTopHoldersShare(json: unknown): number | null {
   const rows = (json as { data?: { attributes?: { holders?: unknown } } })
     ?.data?.attributes?.holders;
   if (!Array.isArray(rows) || rows.length === 0) return null;
   let total = 0;
-  let usable = 0;
   for (const row of rows) {
     const pct = (row as { percentage?: unknown } | null)?.percentage;
-    if (pct === null || pct === undefined || pct === "") continue;
+    if (pct === null || pct === undefined || pct === "") return null;
     const n = Number(pct);
-    if (!Number.isFinite(n)) continue;
+    if (!Number.isFinite(n)) return null;
     total += n;
-    usable++;
   }
-  return usable > 0 ? total : null;
+  return total;
 }
 
 /** CoinGecko Pro onchain top-holders — Analyst-plan endpoint, key required.
