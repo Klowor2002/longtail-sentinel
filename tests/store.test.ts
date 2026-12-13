@@ -244,6 +244,32 @@ test("decision log drops valid-JSON non-decision lines; safe append never throws
   assert.equal(fine, true);
 });
 
+test("decision log drops prototype-key and unknown decision types (judge-probe review 13 Dec)", async () => {
+  // Reproduced per-key on a production build: a stored decision with
+  // type "__proto__"/"constructor"/"toString" passed the detail-string
+  // check, resolved through Object.prototype in the dashboard label
+  // lookup, and HTTP 500'd the whole page. Only known DecisionTypes are
+  // decisions; everything else is dropped like other junk lines.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-decisions-proto-"));
+  const file = path.join(dir, "decisions.jsonl");
+  const line = (type: string, detail: string) => JSON.stringify({ ts: "2026-12-03T00:00:00.000Z", type, detail });
+  await fs.writeFile(
+    file,
+    [
+      line("cycle_summary", "ok"),
+      line("__proto__", "proto junk"),
+      line("constructor", "ctor junk"),
+      line("toString", "tostr junk"),
+      line("something_new", "unknown junk"),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  const loaded = await loadDecisions(10, file);
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].detail, "ok");
+  assert.equal(loaded[0].type, "cycle_summary");
+});
+
 test("decision log tolerates a torn final line and a missing file", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-decisions-"));
   const file = path.join(dir, "decisions.jsonl");

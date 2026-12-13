@@ -61,3 +61,27 @@ test("parseTopHoldersShare returns null when no row carries a usable percentage 
   assert.equal(parseTopHoldersShare(wrap([{ percentage: null }, {}, { percentage: "" }])), null);
   assert.equal(parseTopHoldersShare(wrap([{ percentage: "0" }])), 0);
 });
+
+test("parseTopHoldersShare rejects coerced/out-of-range shares instead of manufacturing grounded data (judge-probe review 13 Dec)", () => {
+  // Reproduced by running the parser: Number(true)===1, Number([])===0 and
+  // Number(" ")===0 used to pass the finite check as real percentages;
+  // a "-5" row cancelled a real "10" into a grounded 5; duplicate rows
+  // summed to a scorer-displayed "Top-10 holders own 120.0%"; "1e308"
+  // overflowed to Infinity; and >10 rows summed as if they were the
+  // requested top 10. Every such payload is unknown -> null, while a
+  // genuine numeric percentage still counts.
+  const wrap = (holders: unknown) => ({ data: { attributes: { holders } } });
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: true }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: [] }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: ["5"] }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: " " }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: "-5" }, { percentage: "10" }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: "60" }, { percentage: "60" }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: "150" }])), null);
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: "1e308" }, { percentage: "1e308" }])), null);
+  assert.equal(
+    parseTopHoldersShare(wrap(Array.from({ length: 11 }, () => ({ percentage: "10" })))),
+    null,
+  );
+  assert.equal(parseTopHoldersShare(wrap([{ percentage: 12.5 }, { percentage: "2.5" }])), 15);
+});

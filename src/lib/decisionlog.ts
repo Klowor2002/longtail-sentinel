@@ -9,6 +9,15 @@ import type { Verdict } from "./store";
 
 export type DecisionType = "verdict_new" | "band_change" | "alert_high" | "cycle_summary" | "anchor" | "anchor_failed";
 
+const DECISION_TYPES: ReadonlySet<string> = new Set([
+  "verdict_new",
+  "band_change",
+  "alert_high",
+  "cycle_summary",
+  "anchor",
+  "anchor_failed",
+]);
+
 export interface Decision {
   ts: string;
   type: DecisionType;
@@ -65,10 +74,15 @@ export async function loadDecisions(limit = 100, filePath: string = decisionsPat
       // Judge-proof audit (12 Dec): valid-JSON-but-not-a-decision lines
       // (`123`, `"x"`, a nested-object detail from corruption) used to
       // reach the dashboard and 500 the page. Keep only real decisions.
+      // The type must also be a known DecisionType (13 Dec judge-probe
+      // review): "__proto__"/"constructor" types survived the detail
+      // check and resolved through Object.prototype in the dashboard's
+      // label lookup, 500ing the page — unknown types are not decisions.
       if (
         !!parsed &&
         typeof parsed === "object" &&
-        typeof (parsed as Decision).detail === "string"
+        typeof (parsed as Decision).detail === "string" &&
+        DECISION_TYPES.has((parsed as Decision).type)
       ) {
         out.push(parsed as Decision);
       }

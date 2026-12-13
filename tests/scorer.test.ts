@@ -113,6 +113,13 @@ test("negative liquidity/volume/holder inputs are unverifiable and excluded (aud
   assert.equal(r.grounded, false);
   assert.ok(r.reasons.some((x) => x.includes("Unverifiable input")));
   assert.ok(!r.reasons.some((x) => x.includes("$-5,000")));
+  // A top-10 share above 100% is likewise impossible data (duplicate rows
+  // upstream): unverifiable and excluded, never rendered as a grounded
+  // "Top-10 holders own 120.0%" reason (judge-probe review 13 Dec).
+  const over = scoreToken({ pool: pool(), authorities: REVOKED, topHoldersSharePct: 120 });
+  assert.equal(over.score, 0);
+  assert.equal(over.grounded, false);
+  assert.ok(!over.reasons.some((x) => x.includes("120.0%")));
 });
 
 import { parseTopHoldersShare } from "../src/lib/geckoterminal";
