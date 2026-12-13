@@ -118,6 +118,19 @@ test("ensureAnchorFunds skips the faucet when the balance is already enough", as
   assert.equal(res.balanceLamports, 50_000_000);
 });
 
+test("non-string symbol/hash degrade to placeholders instead of throwing (final audit 13 Dec)", () => {
+  // Regression: `tokenSymbol.replace` threw on null/undefined/number
+  // symbols from legacy or hand-edited verdict records. The memo builder
+  // must fall back to "?" / an empty hash, never crash the cycle.
+  for (const bad of [null, undefined, 123, {}]) {
+    const text = anchorMemoText({ ...VERDICT, tokenSymbol: bad as unknown as string });
+    assert.ok(text.endsWith(" ?"), `symbol ${String(bad)} must fall back to ?`);
+    assert.equal(text.split(" ").length, 6);
+  }
+  const noHash = anchorMemoText({ ...VERDICT, verdictHash: null as unknown as string });
+  assert.ok(noHash.startsWith("SENTINEL v1  HIGH"), "non-string hash renders empty, memo still builds");
+});
+
 test("over-long / whitespace symbol cannot overflow the memo budget (audit A-3)", () => {
   const text = anchorMemoText({ ...VERDICT, tokenSymbol: "A B\n" + "X".repeat(500) });
   assert.ok(Buffer.byteLength(text, "utf8") < 200);

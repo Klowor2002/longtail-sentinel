@@ -26,15 +26,23 @@ export const ANCHOR_MIN_BALANCE_LAMPORTS = 10_000_000; // 0.01 SOL
 /**
  * Canonical memo payload. Short by design (legacy tx memo budget ~566 bytes):
  *   SENTINEL v1 <64-hex verdict hash> <BAND> <score> <SYMBOL>
- * The hash already commits to pool, token, score, price, liquidity, FDV and
- * verdict time (see verdictHash in store.ts) — the memo is the timestamp.
+ * The hash already commits to pool, token, score, price, liquidity and FDV
+ * (see verdictHash in store.ts; processing time excluded so an unchanged
+ * re-score keeps the same hash and its existing anchor) — the memo is the
+ * timestamp.
  */
 export function anchorMemoText(v: Pick<Verdict, "verdictHash" | "band" | "score" | "tokenSymbol">): string {
   // Audit A-3: a pathological symbol (>400 chars, or containing whitespace)
   // must never overflow the ~566-byte memo budget or break the field layout.
   // The hash is the commitment; the symbol is a human label — truncate it.
-  const symbol = v.tokenSymbol.replace(/\s+/g, "_").slice(0, 32) || "?";
-  return `SENTINEL v1 ${v.verdictHash} ${v.band} ${v.score} ${symbol}`;
+  // Final judge-readiness audit (13 Dec): a non-string symbol/hash (legacy
+  // or hand-edited verdict records) must degrade to placeholders, never
+  // throw on `.replace` — the hash is hex by construction in the agent, but
+  // this exported builder must not assume its input came from there.
+  const rawSymbol = typeof v.tokenSymbol === "string" ? v.tokenSymbol : "";
+  const symbol = rawSymbol.replace(/\s+/g, "_").slice(0, 32) || "?";
+  const hash = typeof v.verdictHash === "string" ? v.verdictHash : "";
+  return `SENTINEL v1 ${hash} ${v.band} ${v.score} ${symbol}`;
 }
 
 export function buildAnchorInstruction(
