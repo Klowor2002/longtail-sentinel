@@ -15,9 +15,9 @@ can re-verify:
 2. **Score** — transparent 0–100 rug-risk rubric over live numbers (liquidity,
    FDV, 24h volume/txns, top-holder concentration) **plus Solana RPC checks**
    (mint authority, freeze authority) that no market API can provide.
-3. **Act** — publishes a live verdict feed + decision log, and anchors each
-   verdict's hash onchain via a Solana memo (devnet in v1 — free, no funds
-   moved; mainnet-ready).
+3. **Act** — publishes a live verdict feed + decision log, and optionally
+   anchors each verdict's hash onchain via a Solana memo when an anchor
+   keypair is configured (devnet in v1 — free, no funds moved; mainnet-ready).
 
 Every figure in a verdict links to its CoinGecko source. Nothing is invented.
 
@@ -72,13 +72,15 @@ Solana is not a label on this project — the agent acts onchain:
 - **Onchain data** — mint authority and freeze authority are checked live for
   every token via Solana RPC (`@solana/web3.js`); these two signals carry
   45 of the 100 risk points and no market API can provide them.
-- **Verdict anchoring** — each verdict's hash is anchored onchain as a
-  Memo-program transaction on devnet (`SENTINEL v1 <hash> <band> <score>
+- **Verdict anchoring (optional)** — when an anchor keypair is configured,
+  each verdict's hash is anchored onchain as a Memo-program transaction
+  on devnet (`SENTINEL v1 <hash> <band> <score>
   <symbol>`), so the verdict is timestamped and auditable; the dashboard links
   every anchored verdict to its devnet explorer transaction. Mainnet-ready:
   the same call works on mainnet with a funded keypair.
 - **Autonomous agent loop** — the worker runs on its own schedule (watch mode
-  every 5 minutes), decides, publishes and anchors without human input.
+  every 5 minutes), decides, publishes and (when configured) anchors,
+  without human input.
 
 ## Run it
 
@@ -98,7 +100,7 @@ npm run agent                 # one live scoring cycle; writes data/verdicts.jso
 npm run agent:watch           # same, every 5 minutes (or: npm run agent -- --watch)
 npm run dev                   # dashboard at http://localhost:3000
 npm run build && npm start    # production dashboard (npm start serves port 3000)
-npm test                      # offline unit tests, 47/47 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
+npm test                      # offline unit tests, 50/50 (scorer, store, decision log, memo anchoring, formatting, GT parsing)
 npm run test:e2e:install      # one time: Playwright chromium for the browser smoke test
 npm run test:e2e              # Playwright E2E smoke (e2e/smoke.spec.ts): production build, seeded throwaway store, dashboard + /api/verdicts + /api/decisions (empty, seeded, malformed-store states)
 npm run typecheck             # tsc --noEmit
@@ -126,7 +128,8 @@ Notes for judges:
   a rate-limited pool is skipped and the cycle still completes (exit 0). On
   a fast connection a keyless cycle may score only a subset of pools — wait
   a minute and run `npm run agent` again, or use `npm run agent:watch`
-  (the next cycle runs 5 minutes later and picks the rest up).
+  (the next cycle runs 5 minutes later and picks the rest up if still
+  among the newest pools — skipped pools are not queued and can age out).
 - Onchain anchoring is optional: without `ANCHOR_KEYPAIR_BASE64` (see
   `npm run anchor:keygen`) the agent publishes verdicts, logs
   `anchor skipped … no ANCHOR_KEYPAIR_BASE64`, and the dashboard shows
@@ -148,6 +151,7 @@ Notes for judges:
 - 13 Dec: pre-submit audit on a fresh clone (tests/typecheck/build/Playwright E2E + two keyless live cycles, exit 0 with 429-skipped pools) — fixed the re-cycle anchor flap (verdict hash is content-only now; unchanged re-scores keep their anchor signature, hash changes re-anchor so the memo always matches the card), freshest-first feed ordering on refresh, a dashboard HTTP 500 on wrong-typed stored fields (numeric address/object score), and `.env.production` + store-tmp gitignore gaps; tests 38/38, Playwright E2E 5/5
 - 13 Dec: FINAL judge-readiness pass (fresh clone exactly as a judge runs it: `npm ci` + `npm test` + typecheck + production build + keyless live cycle, all exit 0 with no API key in the environment) — fixed malformed top-holders payloads throwing in the parser (null holder rows / non-array `holders` now yield null, and rows without a usable percentage no longer sum to a false grounded 0%), non-string memo symbols/hashes throwing in the anchor builder (now degrade to placeholders), and the dashboard/metadata “anchors every verdict” overclaim (anchoring is devnet-memo when an anchor keypair is configured; keyless cards show pending); in-repo ≤3-minute demo script added (`DEMO-SCRIPT.md`); tests 41/41, Playwright E2E 5/5
 - 13 Dec: Capy Review medium on PR #8 fixed — incomplete top-holder totals are no longer treated as grounded concentration (`parseTopHolders` returns a share only for a complete payload; partial payloads are `null`/“partial”, excluded from scoring with `grounded=false`, with parser + scorer regression tests); submission-pack pitch now says anchoring is optional; tests 47/47, Playwright E2E 5/5, keyless live cycle exit 0 on the fix branch
+- 13 Dec gate pass (cold-clone audit of the full open-PR stack): holder parser now also rejects >10-row payloads as partial (never a complete top-10 sum); prototype-key stored band/decision types (`__proto__`/`constructor`/`toString`) no longer HTTP 500 the dashboard (`Object.hasOwn` lookups + decision-type whitelist, guards ported from PR #9); signature-only anchor writes no longer reorder the freshest-first feed (PR #6 review low); README anchoring/429 copy qualified to match keyless behaviour; tests 50/50, Playwright E2E 6/6 on the gate fix branch
 - 13 Dec: demo video (≤3 min), submit-ready freeze; self-audit pass (mandatory) before the 14 Dec submit guard
 - 15 Dec 23:59 UTC: submission deadline (Superteam Earn)
 

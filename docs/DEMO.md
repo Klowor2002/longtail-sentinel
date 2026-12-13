@@ -81,7 +81,7 @@ keypair the card reads "Onchain anchoring pending (devnet)" — expected.
 ## 5. Offline checks
 
 ```bash
-npm test            # 47/47 offline unit tests
+npm test            # 50/50 offline unit tests
 npm run typecheck   # tsc --noEmit
 npm run build       # production build
 ```

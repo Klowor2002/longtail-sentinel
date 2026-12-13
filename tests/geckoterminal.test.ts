@@ -131,3 +131,18 @@ test("non-numeric, negative and over-100 holder rows are incomplete, never coerc
     assert.equal(parseTopHolders(bad).status, "partial");
   }
 });
+
+test("more rows than requested (holders=10) is partial, never a complete top-10 sum (gate probe 13 Dec)", () => {
+  // Regression: 11 usable rows summing to 11% returned complete/grounded
+  // as if it were the requested top-10 share. The endpoint is asked for
+  // 10 holders; anything beyond that is not the top-10 figure.
+  const wrap = (holders: unknown) => ({ data: { attributes: { holders } } });
+  const eleven = wrap(Array(11).fill({ percentage: "1" }));
+  assert.deepEqual(parseTopHolders(eleven), {
+    sharePct: null,
+    status: "partial",
+    usableRows: 11,
+    totalRows: 11,
+  });
+  assert.equal(parseTopHoldersShare(eleven), null);
+});

@@ -116,8 +116,19 @@ export async function upsertVerdict(v: Verdict): Promise<void> {
     // A re-scored pool refreshes in place but must surface at the front of
     // the feed — replacing at the old index buried fresh verdicts under
     // first-seen order, so the "live" dashboard was not freshest-first.
-    if (idx >= 0) all.splice(idx, 1);
-    all.unshift(v);
+    // Exception: a signature-only write (the agent re-upserting the same
+    // verdict object after its anchor lands — same id/createdAt/hash)
+    // replaces in place, so anchor-completion order cannot jump an older
+    // verdict ahead of newer ones scored in the same batch.
+    const prev = idx >= 0 ? all[idx] : null;
+    const signatureOnly =
+      prev !== null && prev.id === v.id && prev.createdAt === v.createdAt && prev.verdictHash === v.verdictHash;
+    if (signatureOnly && idx >= 0) {
+      all[idx] = v;
+    } else {
+      if (idx >= 0) all.splice(idx, 1);
+      all.unshift(v);
+    }
     await saveVerdicts(all.slice(0, 500));
   });
   // Keep the chain alive even if one upsert throws; the caller still sees it.

@@ -265,4 +265,39 @@ test.describe.serial("dashboard + API smoke", () => {
     expect(verdictsRes.status()).toBe(200);
     expect(pageErrors).toEqual([]);
   });
+
+  test("prototype-key band/decision types: dashboard renders, never 500 (gate probe 13 Dec)", async ({ page, request }) => {
+    const pageErrors = collectPageErrors(page);
+    // Reproduced per-key on the production build before the fix: band
+    // "__proto__" resolved through Object.prototype in the style lookup,
+    // and decision type "__proto__" resolved to a non-string label value
+    // — each variant HTTP 500'd the whole dashboard while the APIs
+    // stayed 200. Ported from PR #9 (judge-probe review 13 Dec), whose
+    // tree this stack supersedes. The card must render with the raw band
+    // label, and only the valid decision kept.
+    const verdict = { ...fixtureVerdicts()[0], id: "proto-band-1", band: "__proto__" };
+    await writeStore(
+      [verdict],
+      [
+        JSON.stringify({ ts: "2026-12-12T03:00:00.000Z", type: "constructor", detail: "ctor junk decision" }),
+        JSON.stringify({ ts: "2026-12-12T03:01:00.000Z", type: "__proto__", detail: "proto junk decision" }),
+        JSON.stringify({ ts: "2026-12-12T03:02:00.000Z", type: "cycle_summary", detail: "good cycle decision" }),
+      ].join("\n") + "\n",
+    );
+
+    const response = await page.goto("/");
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("article")).toHaveCount(1);
+    const body = page.locator("body");
+    await expect(body).toContainText("__proto__ · 85/100");
+    await expect(body).toContainText("good cycle decision");
+    await expect(body).not.toContainText("ctor junk decision");
+    await expect(body).not.toContainText("proto junk decision");
+
+    const decisionsRes = await request.get("/api/decisions");
+    expect(decisionsRes.status()).toBe(200);
+    const decisionsBody = await decisionsRes.json();
+    expect(decisionsBody.decisions.map((d: { type: string }) => d.type)).toEqual(["cycle_summary"]);
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -2,7 +2,7 @@
 
 Timed voice-over + screen script for the Superteam Earn submission video.
 Every on-screen string below is copied from the real UI/code as of 13 Dec
-2026 (final judge-readiness pass). Total runtime: **3:00 max** (~380 spoken
+2026 (final judge-readiness pass). Total runtime: **3:00 max** (~290 spoken
 words). Record from a fresh clone with **no API keys** — keyless is the
 default path the video shows; the Analyst key only adds holder data.
 
@@ -27,9 +27,9 @@ before recording (the install beat is shown, not waited on live).
 
 - **Show:** terminal. Run `npm test`, then `npm run typecheck`, then
   `npm run build`.
-- **Say:** "No API key anywhere. `npm ci`, then 47 offline tests, typecheck,
+- **Say:** "No API key anywhere. `npm ci`, then 50 offline tests, typecheck,
   and the production build — all pass keyless."
-- **On screen (expected):** `tests 47 / pass 47 / fail 0`; build route table
+- **On screen (expected):** `tests 50 / pass 50 / fail 0`; build route table
   with `/`, `/api/verdicts`, `/api/decisions`.
 
 ### [0:50–1:25] One live agent cycle
@@ -68,7 +68,7 @@ before recording (the install beat is shown, not waited on live).
   explorer link; a keyless run honestly shows the pending line instead.
 - **Say:** "Two signals no market API can provide: mint and freeze authority
   checked live via Solana RPC — 45 of the 100 risk points. Each verdict
-  hash is anchored as a Memo-program transaction on Solana devnet, so the
+  hash can be anchored as a Memo-program transaction on Solana devnet, so the
   dashboard links it to its explorer transaction. Without an anchor
   keypair it reads 'anchoring pending' and retries next cycle — expected,
   not a failure."
@@ -105,5 +105,6 @@ before recording (the install beat is shown, not waited on live).
   CoinGecko Pro onchain `/top_holders` when the Analyst key is claimed —
   otherwise marked unavailable. Every screen shows “Data by CoinGecko API”.
 - **How Solana is used:** live mint/freeze authority checks via RPC
-  (`@solana/web3.js`, 45/100 rubric points) and verdict-hash anchoring as
-  Memo-program transactions on devnet, linked from each card.
+  (`@solana/web3.js`, 45/100 rubric points) and, when an anchor keypair
+  is configured, verdict-hash anchoring as Memo-program transactions on
+  devnet, linked from each anchored card.
