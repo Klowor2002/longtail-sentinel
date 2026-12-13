@@ -42,6 +42,11 @@ function storePath(): string {
 let storeQueue: Promise<void> = Promise.resolve();
 
 export function verdictHash(v: Omit<Verdict, "id" | "verdictHash" | "anchorSignature">): string {
+  // Content hash only — processing time (createdAt) is deliberately excluded:
+  // an identical re-score in the next cycle must reproduce the same hash, or
+  // every watch cycle looks like a changed verdict to the anchoring logic
+  // (planAnchor below) and the dashboard anchor flaps on/off. createdAt is
+  // still stored and shown on the card; it is just not part of the identity.
   const canonical = JSON.stringify({
     pool: v.poolAddress,
     token: v.tokenAddress,
@@ -49,9 +54,28 @@ export function verdictHash(v: Omit<Verdict, "id" | "verdictHash" | "anchorSigna
     price: v.priceUsd,
     liq: v.liquidityUsd,
     fdv: v.fdvUsd,
-    createdAt: v.createdAt,
   });
   return createHash("sha256").update(canonical).digest("hex");
+}
+
+export interface AnchorPlan {
+  anchor: boolean;
+  /** Previous signature to keep on the refreshed verdict when not re-anchoring. */
+  carrySignature: string | null;
+}
+
+/** Anchoring decision for a freshly scored verdict vs the stored previous one.
+ * Re-anchor when there is no previous verdict, when the previous anchor never
+ * landed, or when the verdict content hash changed (score/band/figures moved,
+ * so the anchored memo would otherwise point at a stale hash). When the hash
+ * is unchanged and already anchored, the previous signature carries over —
+ * previously the refreshed verdict was stored with a null signature and the
+ * card flapped between "anchored" and "pending" on alternate cycles. */
+export function planAnchor(prev: Verdict | null, nextHash: string): AnchorPlan {
+  if (!prev || !prev.anchorSignature || prev.verdictHash !== nextHash) {
+    return { anchor: true, carrySignature: null };
+  }
+  return { anchor: false, carrySignature: prev.anchorSignature };
 }
 
 export async function loadVerdicts(): Promise<Verdict[]> {
@@ -64,7 +88,7 @@ export async function loadVerdicts(): Promise<Verdict[]> {
     // throwing on `.findIndex`. Treat anything non-array as empty, and drop
     // non-object entries; field-level gaps are tolerated by the renderers.
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x): x is Verdict => !!x && typeof x === "object");
+    return parsed.filter((x): x is Verdict => !!x && typeof x === "object" && !Array.isArray(x));
   } catch {
     return [];
   }
@@ -89,8 +113,11 @@ export async function upsertVerdict(v: Verdict): Promise<void> {
   const run = storeQueue.then(async () => {
     const all = await loadVerdicts();
     const idx = all.findIndex((x) => x.poolAddress === v.poolAddress);
-    if (idx >= 0) all[idx] = v;
-    else all.unshift(v);
+    // A re-scored pool refreshes in place but must surface at the front of
+    // the feed — replacing at the old index buried fresh verdicts under
+    // first-seen order, so the "live" dashboard was not freshest-first.
+    if (idx >= 0) all.splice(idx, 1);
+    all.unshift(v);
     await saveVerdicts(all.slice(0, 500));
   });
   // Keep the chain alive even if one upsert throws; the caller still sees it.

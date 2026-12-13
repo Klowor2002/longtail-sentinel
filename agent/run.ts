@@ -19,7 +19,7 @@ import {
 } from "../src/lib/geckoterminal";
 import { checkMintAuthorities } from "../src/lib/solana";
 import { scoreToken } from "../src/lib/scorer";
-import { findVerdictByPool, upsertVerdict, verdictHash, type Verdict } from "../src/lib/store";
+import { findVerdictByPool, planAnchor, upsertVerdict, verdictHash, type Verdict } from "../src/lib/store";
 import { appendDecisionSafe } from "../src/lib/decisionlog";
 import {
   DEVNET_RPC_URL,
@@ -87,6 +87,10 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
       anchorSignature: null,
     };
     const prev = await findVerdictByPool(detail.poolAddress);
+    // Unchanged re-scores keep the previous anchor signature (same content
+    // hash); changed content or a missing anchor re-anchors — see planAnchor.
+    const anchorPlan = planAnchor(prev, v.verdictHash);
+    if (anchorPlan.carrySignature) v.anchorSignature = anchorPlan.carrySignature;
     await upsertVerdict(v);
     ctx.scoredCount++;
     // Decision log: first verdict, band change, and HIGH alerts are the
@@ -121,14 +125,15 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
         detail: `HIGH risk: ${v.tokenSymbol} scored ${v.score}/100 — ${v.reasons[0] ?? "see verdict"}`,
       });
     }
-    // Onchain anchor: new verdicts, band changes, and verdicts whose
-    // earlier anchor never confirmed get their hash timestamped on devnet
-    // via a Memo tx. Best-effort — a failed anchor is logged and the
-    // verdict stands; it never fails the cycle. The unanchored retry
-    // matters: 8 Dec 2026 the ws-based confirmer falsely reported 8
-    // anchors as failed while they had landed — a verdict with a null
-    // anchorSignature must be retried, not forgotten.
-    const anchorWorthy = !prev || prev.band !== v.band || !prev.anchorSignature;
+    // Onchain anchor: new verdicts, verdicts whose content hash changed
+    // (score/band/figures moved), and verdicts whose earlier anchor never
+    // confirmed get their hash timestamped on devnet via a Memo tx.
+    // Best-effort — a failed anchor is logged and the verdict stands; it
+    // never fails the cycle. The unanchored retry matters: 8 Dec 2026 the
+    // ws-based confirmer falsely reported 8 anchors as failed while they
+    // had landed — a verdict with a null anchorSignature must be retried,
+    // not forgotten. Unchanged hashes keep their signature (anchorPlan).
+    const anchorWorthy = anchorPlan.anchor;
     if (anchorWorthy && !ctx.anchorFundingDead) {
       try {
         const payer = loadAnchorKeypair();

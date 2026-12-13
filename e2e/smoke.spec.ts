@@ -218,4 +218,51 @@ test.describe.serial("dashboard + API smoke", () => {
     await expect(page.locator("article")).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
+
+  test("wrong-typed verdict fields: dashboard renders placeholders, never 500 (13 Dec audit)", async ({ page, request }) => {
+    const pageErrors = collectPageErrors(page);
+    // Object entries with wrong-typed fields (numeric addresses/hash/sig,
+    // object symbol/score/reason): loadVerdicts keeps objects, so the page
+    // must render "—"/"?" placeholders — `.slice` on a number and object
+    // React children used to HTTP 500 the whole dashboard.
+    await writeStore(
+      [
+        {
+          id: "bad-types-1",
+          poolAddress: "PoolAddr3333333333333333333333333333333333",
+          tokenSymbol: { evil: "object" },
+          tokenAddress: 12345,
+          score: { score: "object" },
+          band: "HIGH",
+          reasons: [{ nested: "object" }, "still readable reason"],
+          priceUsd: null,
+          liquidityUsd: 500,
+          fdvUsd: 1000,
+          h24VolumeUsd: 100,
+          h24Txns: 3,
+          mintAuthority: null,
+          freezeAuthority: null,
+          topHoldersSharePct: null,
+          sourceUrl: "https://www.geckoterminal.com/solana/pools/PoolAddr3333333333333333333333333333333333",
+          createdAt: "2026-12-12T02:00:00.000Z",
+          verdictHash: 99999,
+          anchorSignature: 777,
+        },
+      ],
+      fixtureDecisions.map((d) => JSON.stringify(d)).join("\n") + "\n",
+    );
+
+    const response = await page.goto("/");
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("article")).toHaveCount(1);
+    const body = page.locator("body");
+    await expect(body).toContainText("still readable reason");
+    await expect(body).toContainText("—/100");
+    await expect(body).toContainText("Onchain anchoring pending");
+    await expect(body).not.toContainText("Verdict hash");
+
+    const verdictsRes = await request.get("/api/verdicts");
+    expect(verdictsRes.status()).toBe(200);
+    expect(pageErrors).toEqual([]);
+  });
 });
