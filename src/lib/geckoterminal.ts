@@ -179,8 +179,9 @@ const UNAVAILABLE_TOP_HOLDERS: TopHoldersResult = {
  * "no concentration" data (a truncated payload flattered the score).
  * Completeness is now all-or-nothing over the returned rows: every row
  * must carry a usable percentage (a finite number or numeric string in
- * [0, 100]; booleans/objects/null/garbage/negatives are not coerced), and
- * the total must not exceed 100%. Any shortfall is "partial" with a null
+ * [0, 100]; booleans/objects/null/garbage/negatives are not coerced), at
+ * most the 10 requested rows may be summed as the top-10 share, and the
+ * total must not exceed 100%. Any shortfall is "partial" with a null
  * share — the scorer excludes it and marks the verdict ungrounded — while
  * a missing/non-array/empty payload is "unavailable". A genuine "0" row
  * is usable data and still sums as a complete 0. */
@@ -199,7 +200,7 @@ export function parseTopHolders(json: unknown): TopHoldersResult {
     total += n;
     usable++;
   }
-  if (usable !== rows.length || total > 100 + 1e-9) {
+  if (usable !== rows.length || rows.length > 10 || total > 100 + 1e-9) {
     return { sharePct: null, status: "partial", usableRows: usable, totalRows: rows.length };
   }
   return { sharePct: total, status: "complete", usableRows: usable, totalRows: rows.length };

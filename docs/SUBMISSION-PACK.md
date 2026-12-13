@@ -24,7 +24,10 @@ runbook, honest limitations, and the pre-submit checklist for
 > `grounded=false` (§2.1/§5.5 rewritten; regression tests in
 > `tests/geckoterminal.test.ts` + `tests/scorer.test.ts`). §4.4 below
 > remains the PR #7-tree historical record (41/41); §4.5 records this
-> fix branch's verification (47/47, E2E 5/5). Line citations in §2/§5
+> fix branch's verification (47/47, E2E 5/5). Gate addendum (13 Dec):
+> >10-row payloads are partial, prototype-key stored types render
+> safely, signature-only writes keep feed position (50/50, E2E 6/6 on
+> this branch). Line citations in §2/§5
 > refer to this fix branch's tree.
 
 - **Verified:** 13 Dec 2026 on the PR #7 tree above, Ubuntu 24.04 VM,
@@ -105,12 +108,13 @@ submission wording:
    `/onchain/networks/solana/tokens/<mint>/top_holders?holders=10` on the
    Pro base (`src/lib/geckoterminal.ts:8`) with the `x-cg-pro-api-key`
    header (`src/lib/geckoterminal.ts:231`). `parseTopHolders`
-   (`src/lib/geckoterminal.ts:187-206`; `parseTopHoldersShare` wrapper
-   `:210-212`) returns a share **only when the payload is complete**:
+   (`src/lib/geckoterminal.ts:188-207`; `parseTopHoldersShare` wrapper
+   `:211-213`) returns a share **only when the payload is complete**:
    every returned row must carry a usable percentage (finite number or
    numeric string in [0, 100] — booleans/objects/null/garbage/negatives
-   are never coerced) and the rows must not total over 100%. Any
-   unusable row (or an over-100 total) makes the payload **partial**:
+   are never coerced), at most the 10 requested rows may be summed, and
+   the rows must not total over 100%. Any unusable row, more rows than
+   requested, or an over-100 total makes the payload **partial**:
    share `null`, status `"partial"`, and the scorer excludes it with
    `grounded=false` and a “Holder concentration partial this cycle
    (x/y holder rows usable)” reason (`src/lib/scorer.ts:97-105`) —
@@ -133,7 +137,7 @@ implemented and called in this tree; do not claim the others.
 1. **Live mint/freeze authority checks (RPC reads).**
    `checkMintAuthorities` (`src/lib/solana.ts:18`) uses `@solana/web3.js`
    `Connection.getAccountInfo` on the token mint (endpoint configurable
-   via `SOLANA_RPC_URL`, `agent/run.ts:32`), decoding the SPL mint layout:
+   via `SOLANA_RPC_URL`, `agent/run.ts:33`), decoding the SPL mint layout:
    mint authority at bytes 0/4, freeze authority at bytes 46/50
    (`src/lib/solana.ts:38-43`), under a 120 s timeout
    (`src/lib/solana.ts:25-30`). Called per pool (`agent/run.ts:57`); RPC
@@ -184,7 +188,12 @@ implemented and called in this tree; do not claim the others.
    HIGH alerts, and anchors. Dashboard (`app/page.tsx:35`) and APIs
    (`app/api/verdicts/route.ts`, `app/api/decisions/route.ts`) re-read the
    store per request; wrong-typed stored fields render placeholders via
-   the guards at `app/page.tsx:27-33` instead of 500ing.
+   the guards at `app/page.tsx:27-43` instead of 500ing, and
+   prototype-key band/decision types (`__proto__`/`constructor`/
+   `toString`) are likewise neutralised (`Object.hasOwn` lookups in
+   `app/page.tsx`, decision-type whitelist in
+   `src/lib/decisionlog.ts`) — reproduced as dashboard HTTP 500s
+   pre-fix (gate probe, 13 Dec).
 
 ---
 
@@ -383,13 +392,16 @@ transaction. Watch mode not soak-tested.
    `parseTopHoldersShare` (`src/lib/geckoterminal.ts:175` pre-fix)
    summed the usable rows of a mixed payload and the scorer presented
    the partial total as grounded concentration. Now `parseTopHolders`
-   (`src/lib/geckoterminal.ts:187-206`) yields a share only when *every*
-   returned row is usable and the total is ≤100%; any missing/garbage/
-   boolean/negative/over-100 row — or an over-100 total — is
+   (`src/lib/geckoterminal.ts:188-207`) yields a share only when *every*
+   returned row is usable, at most the 10 requested rows are present,
+   and the total is ≤100%; any missing/garbage/boolean/negative/
+   over-100 row, more than the 10 requested rows, or an over-100
+   total — is
    `"partial"` with a `null` share, and the scorer excludes it with
    `grounded=false` (`src/lib/scorer.ts:97-105`), even if a caller
    passes a number alongside the partial status. Regression tests:
-   `tests/geckoterminal.test.ts` (1/10 and 9/10 usable, coercion cases)
+   `tests/geckoterminal.test.ts` (1/10 and 9/10 usable, coercion cases,
+   11-row over-request)
    and `tests/scorer.test.ts` (partial excluded + labelled). One
    residual indistinguishability remains, narrower than the old caveat:
    completeness is judged over the rows the API returned, and the
@@ -440,8 +452,9 @@ transaction. Watch mode not soak-tested.
       it likewise once #8 lands). Do not merge it before #8/#7.
 - [ ] **Re-verify on merged `master`** in a fresh clone: `npm ci`,
       `npm test`, `npm run typecheck`, `npm run build`,
-      `npm run test:e2e:install`, `npm run test:e2e`. Expect 47/47 and
-      5/5 per §4.5 (41/41 was the PR #7 baseline, §4.4); if counts
+      `npm run test:e2e:install`, `npm run test:e2e`. Expect 50/50 and
+      6/6 on this gate branch (47/47, 5/5 was PR #10 head per §4.5;
+      41/41 was the PR #7 baseline, §4.4); if counts
       differ, update §1/§4 numbers before filming.
 - [ ] **Holder-grounding spot-check:** `npm test` includes the
       partial-payload regressions (1/10 and 9/10 usable rows → `null`/

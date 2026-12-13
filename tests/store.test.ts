@@ -253,3 +253,72 @@ test("decision log tolerates a torn final line and a missing file", async () => 
   assert.equal(loaded.length, 1);
   assert.deepEqual(await loadDecisions(10, path.join(dir, "nope.jsonl")), []);
 });
+
+test("signature-only upsert preserves feed position; genuine refresh still fronts (gate probe 13 Dec)", async () => {
+  // PR #6 review low: every upsert unshifted, including the agent's
+  // signature-only second write after anchoring (agent/run.ts) — an older
+  // verdict whose anchor landed late jumped ahead of newer verdicts
+  // scored in the same batch, breaking freshest-first order.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-store-sigonly-"));
+  const prev = process.env.SENTINEL_STORE_PATH;
+  process.env.SENTINEL_STORE_PATH = path.join(dir, "verdicts.json");
+  try {
+    const mk = (pool: string, createdAt: string): Verdict => ({
+      ...verdictBase({ poolAddress: pool, createdAt }),
+      id: `${pool}-1`,
+      verdictHash: `hash-${pool}`,
+      anchorSignature: null,
+    });
+    const a = mk("PoolOlder111", "2026-12-13T10:00:00.000Z");
+    const b = mk("PoolNewer222", "2026-12-13T10:01:00.000Z");
+    await upsertVerdict(a);
+    await upsertVerdict(b);
+    assert.deepEqual(
+      (await loadVerdicts()).map((v) => v.poolAddress),
+      ["PoolNewer222", "PoolOlder111"],
+    );
+    await upsertVerdict({ ...a, anchorSignature: "sig-a" });
+    const afterSig = await loadVerdicts();
+    assert.deepEqual(
+      afterSig.map((v) => v.poolAddress),
+      ["PoolNewer222", "PoolOlder111"],
+      "signature-only write must not reorder the feed",
+    );
+    assert.equal(afterSig[1].anchorSignature, "sig-a");
+    // A genuine refresh (new cycle: new id/createdAt) still fronts the feed.
+    await upsertVerdict({
+      ...a,
+      id: "PoolOlder111-2",
+      createdAt: "2026-12-13T10:05:00.000Z",
+      anchorSignature: null,
+    });
+    assert.equal((await loadVerdicts())[0].poolAddress, "PoolOlder111");
+  } finally {
+    if (prev === undefined) delete process.env.SENTINEL_STORE_PATH;
+    else process.env.SENTINEL_STORE_PATH = prev;
+  }
+});
+
+test("decision log drops unknown and prototype-key types (gate probe 13 Dec)", async () => {
+  // Stored types "__proto__"/"constructor"/"toString" used to survive the
+  // detail check and resolve through Object.prototype in the dashboard
+  // label lookup, HTTP 500ing the whole page. Only known types load.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sentinel-decisions-proto-"));
+  const file = path.join(dir, "decisions.jsonl");
+  await fs.writeFile(
+    file,
+    [
+      '{"ts":"2026-12-13T10:00:00.000Z","type":"cycle_summary","detail":"good"}',
+      '{"ts":"2026-12-13T10:01:00.000Z","type":"__proto__","detail":"junk proto"}',
+      '{"ts":"2026-12-13T10:02:00.000Z","type":"constructor","detail":"junk ctor"}',
+      '{"ts":"2026-12-13T10:03:00.000Z","type":"toString","detail":"junk tostring"}',
+      '{"ts":"2026-12-13T10:04:00.000Z","type":"verdict_new","detail":"also good"}',
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  const loaded = await loadDecisions(10, file);
+  assert.deepEqual(
+    loaded.map((d) => d.type),
+    ["verdict_new", "cycle_summary"],
+  );
+});
