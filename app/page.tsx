@@ -5,9 +5,9 @@ import { formatCount, formatPrice, formatTimestamp, formatUsd } from "../src/lib
 export const dynamic = "force-dynamic";
 
 const BAND_COLOR: Record<Verdict["band"], string> = {
-  HIGH: "#f85149",
-  MEDIUM: "#d29922",
-  LOW: "#3fb950",
+  HIGH: "#f87171",
+  MEDIUM: "#facc15",
+  LOW: "#4ade80",
 };
 
 const DECISION_LABEL: Record<Decision["type"], string> = {
@@ -19,202 +19,295 @@ const DECISION_LABEL: Record<Decision["type"], string> = {
   anchor_failed: "ANCHOR FAILED",
 };
 
+// The published rubric (src/lib/scorer.ts) — max points per signal.
+const SIGNALS = [
+  { name: "Liquidity depth", source: "CoinGecko onchain data", pts: "up to 25 pts",
+    desc: "Thin pools are the classic rug setup — below $1k of liquidity, exit is nearly impossible." },
+  { name: "Mint authority", source: "Solana RPC, live", pts: "25 pts if live",
+    desc: "If mint authority is still live, supply can be inflated after you buy. Revoked means fixed." },
+  { name: "Freeze authority", source: "Solana RPC, live", pts: "20 pts if live",
+    desc: "A live freeze authority can freeze holder balances. Sentinel checks it onchain, per token." },
+  { name: "Top-10 holder concentration", source: "CoinGecko Pro top-holders", pts: "up to 15 pts",
+    desc: "When the top ten wallets own most of the supply, one sell can end the market." },
+  { name: "Volume vs liquidity", source: "CoinGecko onchain data", pts: "10 pts",
+    desc: "24h volume more than 20x liquidity smells like wash trading, not real demand." },
+  { name: "Pool age", source: "CoinGecko onchain data", pts: "5 pts",
+    desc: "A pool minted minutes ago is inherently unverified — scored as such, never hidden." },
+];
+
+function isOkReason(r: string) {
+  return /revoked|fixed/i.test(r);
+}
+
+function Gauge({ score, band }: { score: number; band: Verdict["band"] }) {
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(score) ? score : 0));
+  const r = 84;
+  const arc = Math.PI * r;
+  const filled = (clamped / 100) * arc;
+  return (
+    <svg viewBox="0 0 220 132" width="100%" style={{ maxWidth: 300 }} role="img"
+      aria-label={`Risk score ${clamped} of 100, ${band}`}>
+      <path d="M 26 118 A 84 84 0 0 1 194 118" fill="none" stroke="#1c2a42"
+        strokeWidth="20" strokeLinecap="round" />
+      <path d="M 26 118 A 84 84 0 0 1 194 118" fill="none" stroke={BAND_COLOR[band]}
+        strokeWidth="20" strokeLinecap="round"
+        strokeDasharray={`${filled} ${arc}`} />
+      <text x="110" y="96" textAnchor="middle" fill="#eef4fb"
+        fontSize="52" fontWeight="850">{clamped}</text>
+      <text x="110" y="122" textAnchor="middle" fill={BAND_COLOR[band]}
+        fontSize="13" fontWeight="800" letterSpacing="1">{band} RISK · /100</text>
+    </svg>
+  );
+}
+
 export default async function Home() {
   const verdicts = await loadVerdicts();
   const decisions = await loadDecisions(15);
   const counts: Record<Verdict["band"], number> = { HIGH: 0, MEDIUM: 0, LOW: 0 };
   // Judge-proof audit (12 Dec): a stored record with an unexpected band
-  // must not corrupt the counts (`counts[undefined]++` -> NaN key) — and
-  // field-level gaps in a record (null numbers from JSON NaN, missing
-  // hash/reasons/address in a legacy entry) render as "—"/omitted below
-  // instead of 500ing the whole page.
+  // must not corrupt the counts, and field-level gaps render as "—".
   for (const v of verdicts) {
     if (v.band === "HIGH" || v.band === "MEDIUM" || v.band === "LOW") counts[v.band]++;
   }
+  const anchored = verdicts.filter((v) => v.anchorSignature).length;
   const lastCycle = decisions.find((d) => d.type === "cycle_summary");
+  const spotlight = verdicts.reduce<Verdict | null>(
+    (best, v) => (best === null || (v.score ?? 0) > (best.score ?? 0) ? v : best),
+    null,
+  );
+
   return (
-    <main style={{ maxWidth: 960, margin: "0 auto", padding: "32px 20px 64px" }}>
-      <header>
-        <h1 style={{ margin: "0 0 4px", fontSize: 32 }}>LongTail Sentinel</h1>
-        <p style={{ margin: "0 0 4px", color: "#8b949e" }}>
-          A 24/7 autonomous watchdog for newly-minted Solana tokens. It watches new
-          pools, scores rug risk from live market data + onchain authority checks,
-          and anchors every verdict onchain — every number traceable to its source.
-        </p>
-        <p style={{ margin: "0 0 24px", color: "#8b949e", fontSize: 13 }}>
-          Data by CoinGecko API · Solana mainnet authority checks · Built for the
-          Solana Long Tail Hackathon, AI Agents track (1–15 Dec 2026)
-        </p>
-      </header>
+    <>
+      <div className="topbar">
+        <div className="topbar-in">
+          <a className="logo" href="#top">
+            <span className="logo-mark">◉</span>
+            <span>LongTail Sentinel<small>Solana token watchdog</small></span>
+          </a>
+          <nav className="nav">
+            <a href="#feed">Verdict feed</a>
+            <a href="#signals">How it scores</a>
+            <a href="#log">Decision log</a>
+          </nav>
+          <span className="live"><i /> AGENT LIVE</span>
+        </div>
+      </div>
 
-      {verdicts.length > 0 && (
-        <section
-          style={{
-            display: "flex",
-            gap: 12,
-            flexWrap: "wrap",
-            marginBottom: 24,
-            fontSize: 14,
-            color: "#c9d1d9",
-          }}
-        >
-          <span style={{ border: "1px solid #30363d", borderRadius: 8, padding: "8px 14px", background: "#161b22" }}>
-            <strong>{verdicts.length}</strong> tokens scored
-          </span>
-          {(Object.keys(counts) as Array<Verdict["band"]>).map((b) => (
-            <span
-              key={b}
-              style={{ border: "1px solid #30363d", borderRadius: 8, padding: "8px 14px", background: "#161b22" }}
-            >
-              <span style={{ color: BAND_COLOR[b], fontWeight: 700 }}>{b}</span>: {counts[b]}
-            </span>
-          ))}
-          {lastCycle && formatTimestamp(lastCycle.ts) && (
-            <span style={{ border: "1px solid #30363d", borderRadius: 8, padding: "8px 14px", background: "#161b22" }}>
-              Last cycle {formatTimestamp(lastCycle.ts)}
-            </span>
-          )}
-        </section>
-      )}
-
-      {verdicts.length === 0 && (
-        <section
-          style={{ border: "1px dashed #30363d", borderRadius: 8, padding: 24, color: "#8b949e" }}
-        >
-          No verdicts yet — the agent runs its first cycle with{" "}
-          <code>npm run agent</code>. Verdicts appear here as new Solana pools are
-          scored.
-        </section>
-      )}
-
-      {verdicts.map((v, i) => (
-        <article
-          key={v.id ?? `${v.poolAddress ?? "unknown"}-${i}`}
-          style={{
-            border: "1px solid #30363d",
-            borderLeft: `4px solid ${BAND_COLOR[v.band] ?? "#8b949e"}`,
-            borderRadius: 8,
-            padding: "16px 20px",
-            marginBottom: 16,
-            background: "#161b22",
-          }}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-            <h2 style={{ margin: 0, fontSize: 20 }}>
-              {v.tokenSymbol || "?"}{" "}
-              {v.tokenAddress && (
-                <span style={{ color: "#8b949e", fontSize: 13, fontWeight: 400 }}>
-                  {v.tokenAddress.slice(0, 8)}…{v.tokenAddress.slice(-4)}
-                </span>
+      <main className="wrap" id="top">
+        <header className="hero">
+          <div>
+            <p className="kicker">Autonomous AI agent · Solana</p>
+            <h1>Don&apos;t buy a scam token.<br /><span className="grad">Sentinel checked it first.</span></h1>
+            <p className="lede">
+              A 24/7 watchdog for newly-minted Solana tokens. It polls CoinGecko&apos;s
+              new-pool stream, scores rug risk from live market data plus onchain
+              authority checks, and anchors every verdict onchain — every number
+              traceable to its source.
+            </p>
+            <p className="hero-meta">
+              Data by CoinGecko API · Solana mainnet authority checks · Built for the
+              Solana Long Tail Hackathon, AI Agents track (1–15 Dec 2026)
+              {lastCycle && formatTimestamp(lastCycle.ts) && (
+                <> · Last cycle {formatTimestamp(lastCycle.ts)}</>
               )}
-            </h2>
-            <span
-              style={{
-                background: BAND_COLOR[v.band] ?? "#8b949e",
-                color: "#fff",
-                borderRadius: 999,
-                padding: "2px 12px",
-                fontSize: 13,
-                fontWeight: 700,
-                height: "fit-content",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {v.band} · {v.score}/100
-            </span>
+            </p>
           </div>
-          <p style={{ margin: "8px 0", color: "#c9d1d9", fontSize: 14 }}>
-            Price ${formatPrice(v.priceUsd)} · Liquidity ${formatUsd(v.liquidityUsd)} · FDV $
-            {formatUsd(v.fdvUsd)} · 24h vol ${formatUsd(v.h24VolumeUsd)} · {formatCount(v.h24Txns)} txns
-          </p>
-          <ul style={{ margin: "8px 0", paddingLeft: 20, color: "#c9d1d9", fontSize: 14 }}>
-            {(Array.isArray(v.reasons) ? v.reasons : []).map((r, ri) => (
-              <li key={`${ri}-${r}`}>{r}</li>
-            ))}
-          </ul>
-          <p style={{ margin: "8px 0 0", fontSize: 12, color: "#8b949e" }}>
-            {v.sourceUrl ? (
-              <a href={v.sourceUrl} target="_blank" rel="noreferrer" style={{ color: "#58a6ff" }}>
-                Verify on GeckoTerminal
-              </a>
-            ) : (
-              "Source unavailable"
-            )}
-            {v.verdictHash && (
-              <>
-                {" "}· Verdict hash <code>{v.verdictHash.slice(0, 16)}…</code>
-              </>
-            )}
-            {v.anchorSignature ? (
-              <>
-                {" "}· Anchored onchain:{" "}
-                <a
-                  href={`https://explorer.solana.com/tx/${v.anchorSignature}?cluster=devnet`}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ color: "#58a6ff" }}
-                >
-                  <code>{v.anchorSignature.slice(0, 16)}…</code>
-                </a>
-              </>
-            ) : (
-              <> · Onchain anchoring pending (devnet) — retries each cycle until the memo tx confirms</>
-            )}
-            {formatTimestamp(v.createdAt) && (
-              <>
-                {" · "}
-                {formatTimestamp(v.createdAt)}
-              </>
-            )}
-          </p>
-        </article>
-      ))}
+          <aside className="hero-card">
+            <h3>How to read this page</h3>
+            <p className="big">0–100 rug-risk score</p>
+            <p>
+              Higher is riskier. <strong style={{ color: BAND_COLOR.LOW }}>LOW</strong> 0–29 ·{" "}
+              <strong style={{ color: BAND_COLOR.MEDIUM }}>MEDIUM</strong> 30–59 ·{" "}
+              <strong style={{ color: BAND_COLOR.HIGH }}>HIGH</strong> 60+. Every verdict
+              lists its reasons, links its CoinGecko source, and carries an onchain
+              memo anchor. Missing data is flagged — never invented.
+            </p>
+          </aside>
+        </header>
 
-      {decisions.length > 0 && (
-        <section style={{ marginTop: 40 }}>
-          <h2 style={{ fontSize: 22, margin: "0 0 12px" }}>Decision log</h2>
-          <p style={{ margin: "0 0 16px", color: "#8b949e", fontSize: 13 }}>
-            The agent&apos;s own audit trail — every first verdict, band change and
-            HIGH-risk alert, in the order it decided them.
-          </p>
-          {decisions.map((d, i) => (
-            <div
-              key={`${d.ts}-${i}`}
-              style={{
-                border: "1px solid #30363d",
-                borderRadius: 8,
-                padding: "10px 16px",
-                marginBottom: 8,
-                background: "#161b22",
-                fontSize: 14,
-                color: "#c9d1d9",
-              }}
-            >
-              <span
-                style={{
-                  fontWeight: 700,
-                  fontSize: 12,
-                  color: d.type === "alert_high" ? "#f85149" : "#8b949e",
-                  marginRight: 10,
-                }}
-              >
-                {DECISION_LABEL[d.type] ?? "DECISION"}
-              </span>
-              {d.detail}
-              {formatTimestamp(d.ts) && (
-                <span style={{ color: "#8b949e", fontSize: 12 }}>
-                  {" "}· {formatTimestamp(d.ts)}
-                </span>
-              )}
+        {verdicts.length > 0 && (
+          <section className="stats" aria-label="Agent statistics">
+            <div className="stat" style={{ ["--accent" as string]: "#38bdf8" }}>
+              <div className="num">{verdicts.length}</div>
+              <div className="lbl">{verdicts.length} tokens scored</div>
+              <div className="sub">from the new-pool stream</div>
+            </div>
+            <div className="stat" style={{ ["--accent" as string]: BAND_COLOR.HIGH }}>
+              <div className="num" style={{ color: BAND_COLOR.HIGH }}>{counts.HIGH}</div>
+              <div className="lbl">HIGH: {counts.HIGH}</div>
+              <div className="sub">score 60–100</div>
+            </div>
+            <div className="stat" style={{ ["--accent" as string]: BAND_COLOR.MEDIUM }}>
+              <div className="num" style={{ color: BAND_COLOR.MEDIUM }}>{counts.MEDIUM}</div>
+              <div className="lbl">MEDIUM: {counts.MEDIUM}</div>
+              <div className="sub">score 30–59</div>
+            </div>
+            <div className="stat" style={{ ["--accent" as string]: BAND_COLOR.LOW }}>
+              <div className="num" style={{ color: BAND_COLOR.LOW }}>{counts.LOW}</div>
+              <div className="lbl">LOW: {counts.LOW}</div>
+              <div className="sub">score 0–29</div>
+            </div>
+            <div className="stat" style={{ ["--accent" as string]: "#818cf8" }}>
+              <div className="num">{anchored}<span style={{ color: "#6d8099", fontSize: 26 }}>/{verdicts.length}</span></div>
+              <div className="lbl">anchored onchain</div>
+              <div className="sub">Solana memo · devnet</div>
+            </div>
+          </section>
+        )}
+
+        {verdicts.length === 0 && (
+          <section className="empty">
+            No verdicts yet — the agent runs its first cycle with{" "}
+            <code>npm run agent</code>. Verdicts appear here as new Solana pools are scored.
+          </section>
+        )}
+
+        {spotlight && (
+          <>
+            <div className="section-head">
+              <h2>Highest risk right now</h2>
+              <p>The riskiest verdict in the feed, with its evidence.</p>
+            </div>
+            <section className="spot">
+              <div className="card gauge">
+                <Gauge score={spotlight.score} band={spotlight.band} />
+                <p className="sym">{spotlight.tokenSymbol || "?"}</p>
+                <p className="cap">
+                  {spotlight.tokenAddress
+                    ? `${spotlight.tokenAddress.slice(0, 8)}…${spotlight.tokenAddress.slice(-4)}`
+                    : "address unavailable"}
+                  {formatTimestamp(spotlight.createdAt) && <> · {formatTimestamp(spotlight.createdAt)}</>}
+                </p>
+              </div>
+              <div className="card">
+                <h3 style={{ margin: "0 0 4px", fontSize: 19 }}>Why Sentinel flagged {spotlight.tokenSymbol || "this token"}</h3>
+                <p style={{ margin: 0, color: "#93a5bc", fontSize: 14 }}>
+                  Liquidity ${formatUsd(spotlight.liquidityUsd)} · FDV ${formatUsd(spotlight.fdvUsd)} ·
+                  24h vol ${formatUsd(spotlight.h24VolumeUsd)} · {formatCount(spotlight.h24Txns)} txns
+                </p>
+                <ul className="reasons">
+                  {(Array.isArray(spotlight.reasons) ? spotlight.reasons : []).map((r, ri) => (
+                    <li key={`${ri}-${r}`} className={isOkReason(r) ? "ok" : undefined}>{r}</li>
+                  ))}
+                </ul>
+                <p className="v-foot">
+                  {spotlight.sourceUrl ? (
+                    <a href={spotlight.sourceUrl} target="_blank" rel="noreferrer">Verify on GeckoTerminal</a>
+                  ) : "Source unavailable"}
+                  {spotlight.anchorSignature && (
+                    <> · Anchored onchain:{" "}
+                      <a href={`https://explorer.solana.com/tx/${spotlight.anchorSignature}?cluster=devnet`}
+                        target="_blank" rel="noreferrer">
+                        <code>{spotlight.anchorSignature.slice(0, 16)}…</code>
+                      </a>
+                    </>
+                  )}
+                </p>
+              </div>
+            </section>
+          </>
+        )}
+
+        <div className="section-head" id="signals">
+          <h2>How it scores</h2>
+          <p>Six live signals, a published rubric, no LLM vibes.</p>
+        </div>
+        <section className="signals">
+          {SIGNALS.map((s, i) => (
+            <div className="signal" key={s.name}>
+              <div className="n">{i + 1}</div>
+              <h3>{s.name}</h3>
+              <p>{s.desc}</p>
+              <div className="pts">{s.pts} · {s.source}</div>
             </div>
           ))}
         </section>
-      )}
 
-      <footer style={{ marginTop: 32, fontSize: 12, color: "#8b949e" }}>
-        Data by CoinGecko API. Scores are a transparent, rule-based rubric — see
-        the README for the full scoring rules. Not financial advice.
-      </footer>
-    </main>
+        {verdicts.length > 0 && (
+          <>
+            <div className="section-head" id="feed">
+              <h2>Live verdict feed</h2>
+              <p>Newest first. Every figure links back to its source.</p>
+            </div>
+            <section className="feed">
+              {verdicts.map((v, i) => (
+                <article
+                  key={v.id ?? `${v.poolAddress ?? "unknown"}-${i}`}
+                  className="verdict"
+                  style={{ ["--band" as string]: BAND_COLOR[v.band] ?? "#8b949e" }}
+                >
+                  <div className="v-head">
+                    <div>
+                      <h3>{v.tokenSymbol || "?"}</h3>
+                      {v.tokenAddress && (
+                        <div className="addr">{v.tokenAddress.slice(0, 8)}…{v.tokenAddress.slice(-4)}</div>
+                      )}
+                    </div>
+                    <span className="chip">{v.band} · {v.score}/100</span>
+                  </div>
+                  <div className="meter">
+                    <i style={{ width: `${Math.max(0, Math.min(100, v.score ?? 0))}%` }} />
+                  </div>
+                  <div className="meter-lbl"><span>LOW</span><span>MEDIUM</span><span>HIGH</span></div>
+                  <div className="metrics">
+                    <div className="metric"><div className="k">Price</div><div className="v">${formatPrice(v.priceUsd)}</div></div>
+                    <div className="metric"><div className="k">Liquidity</div><div className="v">${formatUsd(v.liquidityUsd)}</div></div>
+                    <div className="metric"><div className="k">FDV</div><div className="v">${formatUsd(v.fdvUsd)}</div></div>
+                    <div className="metric"><div className="k">24h vol · txns</div><div className="v">${formatUsd(v.h24VolumeUsd)} · {formatCount(v.h24Txns)}</div></div>
+                  </div>
+                  <ul className="v-reasons">
+                    {(Array.isArray(v.reasons) ? v.reasons : []).map((r, ri) => (
+                      <li key={`${ri}-${r}`}>{r}</li>
+                    ))}
+                  </ul>
+                  <p className="v-foot">
+                    {v.sourceUrl ? (
+                      <a href={v.sourceUrl} target="_blank" rel="noreferrer">Verify on GeckoTerminal</a>
+                    ) : "Source unavailable"}
+                    {v.verdictHash && <> · Verdict hash <code>{v.verdictHash.slice(0, 16)}…</code></>}
+                    {v.anchorSignature ? (
+                      <> · Anchored onchain:{" "}
+                        <a href={`https://explorer.solana.com/tx/${v.anchorSignature}?cluster=devnet`}
+                          target="_blank" rel="noreferrer">
+                          <code>{v.anchorSignature.slice(0, 16)}…</code>
+                        </a>
+                      </>
+                    ) : (
+                      <> · Onchain anchoring pending (devnet) — retries each cycle until the memo tx confirms</>
+                    )}
+                    {formatTimestamp(v.createdAt) && <> · {formatTimestamp(v.createdAt)}</>}
+                  </p>
+                </article>
+              ))}
+            </section>
+          </>
+        )}
+
+        {decisions.length > 0 && (
+          <>
+            <div className="section-head" id="log">
+              <h2>Decision log</h2>
+              <p>The agent&apos;s own audit trail — no editing history after the fact.</p>
+            </div>
+            <section className="log">
+              {decisions.map((d, i) => (
+                <div className="log-row" key={`${d.ts}-${i}`}>
+                  <span className={`log-tag${d.type === "alert_high" ? " alert" : d.type === "anchor" ? " anchor" : ""}`}>
+                    {DECISION_LABEL[d.type] ?? "DECISION"}
+                  </span>
+                  <span className="log-detail">{d.detail}</span>
+                  {formatTimestamp(d.ts) && <span className="log-ts">{formatTimestamp(d.ts)}</span>}
+                </div>
+              ))}
+            </section>
+          </>
+        )}
+
+        <footer>
+          <span>Data by CoinGecko API. Scores are a transparent, rule-based rubric — see the README for the full scoring rules. Not financial advice.</span>
+          <span>LongTail Sentinel · Solana Long Tail Hackathon, AI Agents track</span>
+        </footer>
+      </main>
+    </>
   );
 }

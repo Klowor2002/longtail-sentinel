@@ -117,7 +117,7 @@ test.describe.serial("dashboard + API smoke", () => {
 
     await page.goto("/");
     await expect(page).toHaveTitle(/LongTail Sentinel/);
-    await expect(page.getByRole("heading", { name: "LongTail Sentinel" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Don.t buy a scam token/ })).toBeVisible();
     await expect(page.locator("body")).toContainText("No verdicts yet");
     await expect(page.locator("body")).toContainText("npm run agent");
     await expect(page.locator("article")).toHaveCount(0);
@@ -131,7 +131,7 @@ test.describe.serial("dashboard + API smoke", () => {
     await seedFixtures();
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "LongTail Sentinel" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Don.t buy a scam token/ })).toBeVisible();
 
     // Summary strip counts must agree with the seeded bands (1 HIGH, 0 MEDIUM, 1 LOW).
     const body = page.locator("body");
