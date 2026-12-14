@@ -4,17 +4,21 @@ Copy-ready submission fields, CoinGecko/Solana roles, a verified judge
 runbook, honest limitations, and the pre-submit checklist for
 **LongTail Sentinel**.
 
-> **Dependency — read first.** This pack is based on PR #7's branch
-> (`audit/final-judge-readiness-13dec` @
-> `190c79b70ecd2a912a4f88db0b06285699112a8d`, PR #7 stacked on PR #6's
-> `21a7c4e`, itself on `master` @ `4c4c0ea`). PR #7 already adds the
-> ≤3-minute `DEMO-SCRIPT.md` and the hardening fixes (41/41 tests,
-> Playwright E2E 5/5), so this pack **fills only the remaining gaps** and
-> does not duplicate that script (§3 is a pointer, by design). This pack
-> PR targets PR #7's branch: **merge PR #6/#7 before merging this pack**
-> (GitHub retargets this PR to `master` once #7 lands). Do not merge this
-> pack onto `master` without #7 — several §2/§5 statements describe
-> #7-tree behaviour.
+> **Dependency — read first (updated 14 Dec, gate head `99d27bf`).**
+> This pack now sits on PR #11 head `99d27bf04016bc8474b7bc6aedbd58908457a8f4`
+> (branch `fix/gate-probe-guards-13dec`), whose ancestry already contains
+> PR #6 tip `21a7c4e`, PR #8 head `b229449`, and PR #10 head `cc99af6`.
+> PR #7 tip `11eb0d9` and PR #9 head `6162988` are **not** ancestors of
+> `99d27bf`, but their fixes are present in stronger form in PR #10/#11
+> (`parseTopHolders` complete/partial/unavailable classification;
+> `Object.hasOwn` dashboard lookups; decision-type whitelist) — see the
+> exact merge order in §6: **close #7 and #9 as superseded, do not merge
+> them after #11** (merging `6162988` into `99d27bf` conflicts in
+> `DEMO-SCRIPT.md`, `README.md`, `app/page.tsx`, `src/lib/decisionlog.ts`,
+> `src/lib/geckoterminal.ts`, `tests/geckoterminal.test.ts` and would
+> regress the holder parser). The ≤3-minute script is `DEMO-SCRIPT.md`
+> (§3 is a pointer, by design). Current-tree verification: §4.6
+> (14 Dec cold clone of `99d27bf`: tests 50/50, E2E 6/6).
 >
 > **Fix addendum (this PR, 13 Dec).** Capy Review's confirmed medium on
 > PR #8 — incomplete top-holder totals were treated as grounded
@@ -126,7 +130,7 @@ submission wording:
    one retry, immediate “unavailable” on HTTP 404 (`:229-241`).
 
 Attribution where CoinGecko data appears: header `Data by CoinGecko API`
-(`app/page.tsx:62`) and footer (`app/page.tsx:232`).
+(`app/page.tsx:73`) and footer (`app/page.tsx:243`).
 
 Precision note: a comment at `src/lib/geckoterminal.ts:2-3` mentions other
 Pro capabilities (token info, megafilter). Only `top_holders` is
@@ -272,11 +276,11 @@ HTTP 200 with `count: 0` — empty is valid, not an error (Playwright
 
 ```bash
 # 6. Tests and checks
-npm test                    # offline unit tests: 47/47 on this fix branch (41/41 on the PR #7 baseline, §4.4)
+npm test                    # offline unit tests: 50/50 on the PR #11 gate tree (47/47 was PR #10, 41/41 the PR #7 baseline, §4.4–§4.6)
 npm run typecheck           # tsc --noEmit
 npm run build               # production build
 npm run test:e2e:install    # one time: Playwright Chromium
-npm run test:e2e            # prod build + seeded-store browser smoke: 5/5
+npm run test:e2e            # prod build + seeded-store browser smoke: 6/6 on the PR #11 gate tree
 ```
 
 Troubleshooting (full table in `docs/DEMO.md`): keyless HTTP 429 ⇒ subset
@@ -351,6 +355,34 @@ Not re-verified in §4.5 either: live Pro-key holder fetch (no key in
 this environment — the partial/complete classification is covered by
 offline parser + scorer regression tests) and a live devnet anchor
 transaction. Watch mode not soak-tested.
+
+### 4.6 Verification addendum — PR #11 gate head `99d27bf`, 14 Dec 2026
+
+Independent cold clone of `99d27bf04016bc8474b7bc6aedbd58908457a8f4`
+(fresh `git clone` from GitHub, detached checkout, no `node_modules` /
+`data/` / `.env`); Node `v24.22.3`, npm `11.19.1`, Ubuntu 24.04.
+
+| # | Command | Exact result |
+| --- | --- | --- |
+| 1 | `npm ci` | exit 0; audit `6 vulnerabilities (5 moderate, 1 high)`; install-scripts warnings for `bufferutil`/`esbuild`/`utf-8-validate` (non-blocking, same as §4.4) |
+| 2 | `npm test` | exit 0; `tests 50 / pass 50 / fail 0` (`duration_ms 6522.87`) |
+| 3 | `npm run typecheck` | exit 0; no output |
+| 4 | `npm run build` | exit 0; routes `/`, `/api/decisions`, `/api/verdicts` |
+| 5 | `npx playwright install chromium` then `npm run test:e2e` | install exit 0 (Chromium headless shell 131.1 MiB); E2E exit 0 — `6 passed` in 13.6 s (incl. prototype-key dashboard test, `e2e/smoke.spec.ts:269`) |
+| 6 | README literal walk: `cp .env.example .env`, `set -a; . ./.env; set +a`, `npm run agent` (keyless) | exit 0; `SOL $57.7`; `10 new pools`; **5 scored** (GCAT/happy ny/LATTICE13/GTA6 Coin 20 LOW, DWTA 30 MEDIUM), **5 skipped** `GeckoTerminal pool HTTP 429`; 5× `anchor skipped`; every verdict `topHoldersSharePct: null`, reasons state holder-unavailable + `grounded=false` shape; scratch `.env`/`data/` deleted after |
+| 7 | `npm start -- -p 3199 -H 127.0.0.1`, then `curl` | `GET /` HTTP 200, “Data by CoinGecko API” present (header+footer); `GET /api/verdicts` → `count: 5`; `GET /api/decisions` → `count: 6`, newest-first (`cycle_summary` first) |
+
+Secret scan on this tree (14 Dec): no API-key/secret/private-key patterns
+in tracked files or in the `4c4c0ea..99d27bf` added lines beyond env-var
+*names* and `.env.example`; only tracked env file is `.env.example`.
+Env-var docs vs code: every `process.env.*` app variable
+(`COINGECKO_API_KEY`, `SOLANA_RPC_URL`, `ANCHOR_RPC_URL`,
+`ANCHOR_KEYPAIR_BASE64`, `SENTINEL_STORE_PATH`, `SENTINEL_DECISIONS_PATH`)
+is documented in `.env.example`/`README.md`/§4.2 with matching defaults
+(mainnet-beta RPC, devnet anchor RPC); `PLAYWRIGHT_PORT`/`CI` are
+test-harness-only and documented in §4.2.
+Not re-verified here either: live Pro-key holder fetch, live devnet
+anchor transaction, watch-mode soak (§4.4/§4.5 caveats stand).
 
 ---
 
@@ -442,18 +474,41 @@ transaction. Watch mode not soak-tested.
 
 ## 6. Pre-submit checklist (owner actions, in order)
 
-- [ ] **Merge PR #6 then PR #7** — or PR #7 alone (its branch contains
-      PR #6's commit; per PR #7's own note both orders end at the same
-      tree). PR #7 was `MERGEABLE` when this pack was verified.
-- [ ] **Merge this pack PR after #7** (base `audit/final-judge-readiness-13dec`
-      retargets to `master` automatically). Do not merge the pack first.
-- [ ] **Merge the holder-grounding fix PR after PR #8** (base
-      `docs/submission-pack-pr7-13dec`, PR #8's head; GitHub retargets
-      it likewise once #8 lands). Do not merge it before #8/#7.
+- [ ] **Exact merge order (14 Dec, verified by ancestry + merge-tree):**
+      current `master` is `8aac3b7` (14 Dec pentest fixes, not in any
+      open-PR branch), and PR #6 (`21a7c4e`) / PR #7 (`11eb0d9`) currently
+      show `CONFLICTING` against it in `agent/run.ts` only. Therefore:
+      1. **Merge PR #6 → `master`.** Resolve the `agent/run.ts` conflict
+         keeping BOTH sides: the stack's `planAnchor` flow (hash-change
+         re-anchoring in `src/lib/store.ts:74-79`, which supersedes
+         pentest P-1) AND master's pool dedupe
+         (`[...new Map(pools.map(p => [p.poolAddress, p])).values()]`).
+         While resolving, also keep/port master's other pentest hunks if
+         the resolution would drop them: `encodeURIComponent` on the
+         GeckoTerminal pool + Pro top-holders URLs
+         (`src/lib/geckoterminal.ts`), the future-`createdAt` unverifiable
+         guard + `ageMin >= 0` (`src/lib/scorer.ts` — still missing on the
+         `99d27bf` tree: a future-dated pool scores “created 1 min ago”
+         today), and never echoing `SOLANA_RPC_URL` in the RPC timeout
+         error (`src/lib/solana.ts:28` — still echoes it on `99d27bf`).
+      2. **Merge PR #8** (`b229449`, pack on the #7 tree; retargets to
+         `master` once #6 lands — `190c79b` is already in #6's line).
+      3. **Merge PR #10** (`cc99af6`, holder-grounding fix).
+      4. **Merge PR #11** (`99d27bf`, gate-probe fixes).
+      5. **Merge this pack-update PR** (stacked on #11's branch).
+      6. **Close PR #7 and PR #9 as superseded** (do not merge): #7 tip
+         `11eb0d9`'s partial→null fix and #9's holder-bounds +
+         prototype-key fixes are contained in stronger form in #10/#11
+         (`parseTopHolders` classification, `Object.hasOwn` lookups,
+         decision-type whitelist — `README.md:154`); merging `6162988`
+         after `99d27bf` conflicts in 6 files and would regress the
+         parser. PR #4's tip is already an ancestor of #6/#11.
 - [ ] **Re-verify on merged `master`** in a fresh clone: `npm ci`,
       `npm test`, `npm run typecheck`, `npm run build`,
-      `npm run test:e2e:install`, `npm run test:e2e`. Expect 50/50 and
-      6/6 on this gate branch (47/47, 5/5 was PR #10 head per §4.5;
+      `npm run test:e2e:install`, `npm run test:e2e`, plus the §6-step-1
+      pentest spot-checks (future-dated pool is unverifiable with no
+      “brand new” reason; duplicate pools in one cycle score once).
+      Expect 50/50 and 6/6 (47/47, 5/5 was PR #10 head per §4.5;
       41/41 was the PR #7 baseline, §4.4); if counts
       differ, update §1/§4 numbers before filming.
 - [ ] **Holder-grounding spot-check:** `npm test` includes the
