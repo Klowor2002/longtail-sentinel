@@ -129,3 +129,14 @@ test("top_holders response parses to top-10 share (audit 11 Dec endpoint fix)", 
   assert.equal(parseTopHoldersShare({ data: { attributes: { holders: [] } } }), null);
   assert.equal(parseTopHoldersShare({}), null);
 });
+
+test("future createdAt and >100% holders are unverifiable (pentest P-2, 14 Dec)", () => {
+  const r = scoreToken({
+    pool: pool({ createdAt: new Date(Date.now() + 3600_000).toISOString() }),
+    authorities: REVOKED,
+    topHoldersSharePct: 150,
+  });
+  assert.equal(r.grounded, false);
+  assert.ok(!r.reasons.some((x) => x.includes("brand new")));
+  assert.ok(!r.reasons.some((x) => x.includes("150")));
+});

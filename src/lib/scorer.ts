@@ -36,14 +36,15 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
   const volumeBad = !Number.isFinite(pool.h24VolumeUsd) || pool.h24VolumeUsd < 0;
   const holdersBad =
     topHoldersSharePct !== null &&
-    (!Number.isFinite(topHoldersSharePct) || topHoldersSharePct < 0);
+    (!Number.isFinite(topHoldersSharePct) || topHoldersSharePct < 0 || topHoldersSharePct > 100); // pentest P-2
   const badInputs: string[] = [];
   if (reserveBad) badInputs.push("liquidity");
   if (volumeBad) badInputs.push("24h volume");
   if (holdersBad) {
     badInputs.push("holder concentration");
   }
-  if (!Number.isFinite(new Date(pool.createdAt).getTime())) badInputs.push("pool creation time");
+  const createdMs = new Date(pool.createdAt).getTime();
+  if (!Number.isFinite(createdMs) || createdMs > Date.now()) badInputs.push("pool creation time"); // pentest P-2 future date
   if (badInputs.length) {
     grounded = false;
     reasons.push(`Unverifiable input this cycle (${badInputs.join(", ")}) — excluded from score`);
@@ -105,7 +106,7 @@ export function scoreToken(input: ScoreInput): ScoreBreakdown {
 
   // 6. Pool age — minted minutes ago is inherently unverified (5 pts).
   const ageMin = (Date.now() - new Date(pool.createdAt).getTime()) / 60000;
-  if (ageMin < 60) {
+  if (ageMin >= 0 && ageMin < 60) {
     score += 5;
     reasons.push(`Pool created ${Math.max(1, Math.round(ageMin))} min ago — brand new, unverified`);
   }

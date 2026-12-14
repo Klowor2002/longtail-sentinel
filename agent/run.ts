@@ -128,7 +128,7 @@ async function processPool(pool: NewPool, ctx: CycleCtx): Promise<void> {
     // matters: 8 Dec 2026 the ws-based confirmer falsely reported 8
     // anchors as failed while they had landed — a verdict with a null
     // anchorSignature must be retried, not forgotten.
-    const anchorWorthy = !prev || prev.band !== v.band || !prev.anchorSignature;
+    const anchorWorthy = !prev || prev.band !== v.band || !prev.anchorSignature || prev.verdictHash !== v.verdictHash; // pentest P-1: re-score hash must be anchored too
     if (anchorWorthy && !ctx.anchorFundingDead) {
       try {
         const payer = loadAnchorKeypair();
@@ -186,7 +186,7 @@ async function runCycle(): Promise<void> {
 
   let pools;
   try {
-    pools = await fetchNewSolanaPools(10);
+    pools = [...new Map((await fetchNewSolanaPools(10)).map((p) => [p.poolAddress, p])).values()]; // pentest P-4 dedupe
   } catch (err) {
     console.error(`[sentinel] new-pools fetch failed: ${(err as Error).message}`);
     await appendDecisionSafe({

@@ -25,7 +25,7 @@ export async function checkMintAuthorities(
   const info = await Promise.race([
     connection.getAccountInfo(mint),
     new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`RPC getAccountInfo timed out after 120s: ${rpcUrl}`)), 120_000),
+      setTimeout(() => reject(new Error(`RPC getAccountInfo timed out after 120s`)), 120_000), // pentest P-6: never echo RPC URL
     ),
   ]);
   if (!info || info.data.length < MINT_LAYOUT_LEN) {

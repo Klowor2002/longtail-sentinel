@@ -116,7 +116,7 @@ export function extractBaseTokenAddress(
 }
 
 export async function fetchPoolDetail(poolAddress: string): Promise<PoolDetail> {
-  const res = await fetchJson(`${GT_BASE}/networks/solana/pools/${poolAddress}?include=base_token`, gtHeaders());
+  const res = await fetchJson(`${GT_BASE}/networks/solana/pools/${encodeURIComponent(poolAddress)}?include=base_token`, gtHeaders());
   if (!res.ok) throw new Error(`GeckoTerminal pool HTTP ${res.status}`);
   const json = (await res.json()) as {
     data?: {
@@ -169,7 +169,7 @@ export async function fetchTopHoldersPro(
   tokenAddress: string,
   apiKey: string,
 ): Promise<number | null> {
-  const url = `${CG_PRO_BASE}/onchain/networks/${network}/tokens/${tokenAddress}/top_holders?holders=10`;
+  const url = `${CG_PRO_BASE}/onchain/networks/${network}/tokens/${encodeURIComponent(tokenAddress)}/top_holders?holders=10`;
   // Best-effort by contract: a holders failure degrades the verdict to
   // grounded=false, it must never throw and skip the pool. Egress here is
   // flaky (11 Dec probe: ~40% UND_ERR_SOCKET on this endpoint while BONK
