@@ -5,9 +5,9 @@ import { formatCount, formatPrice, formatTimestamp, formatUsd } from "../src/lib
 export const dynamic = "force-dynamic";
 
 const BAND_COLOR: Record<Verdict["band"], string> = {
-  HIGH: "#f87171",
-  MEDIUM: "#facc15",
-  LOW: "#4ade80",
+  HIGH: "#f26d6d",
+  MEDIUM: "#e3b341",
+  LOW: "#3fb97f",
 };
 
 const DECISION_LABEL: Record<Decision["type"], string> = {
@@ -21,17 +21,17 @@ const DECISION_LABEL: Record<Decision["type"], string> = {
 
 // The published rubric (src/lib/scorer.ts) — max points per signal.
 const SIGNALS = [
-  { name: "Liquidity depth", source: "CoinGecko onchain data", pts: "up to 25 pts",
+  { name: "Liquidity depth", source: "CoinGecko onchain data", pts: "up to 25 pts", w: 25,
     desc: "Thin pools are the classic rug setup — below $1k of liquidity, exit is nearly impossible." },
-  { name: "Mint authority", source: "Solana RPC, live", pts: "25 pts if live",
+  { name: "Mint authority", source: "Solana RPC, live", pts: "25 pts if live", w: 25,
     desc: "If mint authority is still live, supply can be inflated after you buy. Revoked means fixed." },
-  { name: "Freeze authority", source: "Solana RPC, live", pts: "20 pts if live",
+  { name: "Freeze authority", source: "Solana RPC, live", pts: "20 pts if live", w: 20,
     desc: "A live freeze authority can freeze holder balances. Sentinel checks it onchain, per token." },
-  { name: "Top-10 holder concentration", source: "CoinGecko Pro top-holders", pts: "up to 15 pts",
+  { name: "Top-10 holder concentration", source: "CoinGecko Pro top-holders", pts: "up to 15 pts", w: 15,
     desc: "When the top ten wallets own most of the supply, one sell can end the market." },
-  { name: "Volume vs liquidity", source: "CoinGecko onchain data", pts: "10 pts",
+  { name: "Volume vs liquidity", source: "CoinGecko onchain data", pts: "10 pts", w: 10,
     desc: "24h volume more than 20x liquidity smells like wash trading, not real demand." },
-  { name: "Pool age", source: "CoinGecko onchain data", pts: "5 pts",
+  { name: "Pool age", source: "CoinGecko onchain data", pts: "5 pts", w: 5,
     desc: "A pool minted minutes ago is inherently unverified — scored as such, never hidden." },
 ];
 
@@ -47,15 +47,15 @@ function Gauge({ score, band }: { score: number; band: Verdict["band"] }) {
   return (
     <svg viewBox="0 0 220 132" width="100%" style={{ maxWidth: 300 }} role="img"
       aria-label={`Risk score ${clamped} of 100, ${band}`}>
-      <path d="M 26 118 A 84 84 0 0 1 194 118" fill="none" stroke="#1c2a42"
-        strokeWidth="20" strokeLinecap="round" />
+      <path d="M 26 118 A 84 84 0 0 1 194 118" fill="none" stroke="#1e2124"
+        strokeWidth="11" strokeLinecap="round" />
       <path d="M 26 118 A 84 84 0 0 1 194 118" fill="none" stroke={BAND_COLOR[band]}
-        strokeWidth="20" strokeLinecap="round"
+        strokeWidth="11" strokeLinecap="round"
         strokeDasharray={`${filled} ${arc}`} />
-      <text x="110" y="96" textAnchor="middle" fill="#eef4fb"
-        fontSize="52" fontWeight="850">{clamped}</text>
+      <text x="110" y="96" textAnchor="middle" fill="#f2f3f5"
+        fontSize="46" fontWeight="600" letterSpacing="-1.5">{clamped}</text>
       <text x="110" y="122" textAnchor="middle" fill={BAND_COLOR[band]}
-        fontSize="13" fontWeight="800" letterSpacing="1">{band} RISK · /100</text>
+        fontSize="10.5" fontWeight="650" letterSpacing="1.6">{band} RISK · /100</text>
     </svg>
   );
 }
@@ -75,13 +75,18 @@ export default async function Home() {
     (best, v) => (best === null || (v.score ?? 0) > (best.score ?? 0) ? v : best),
     null,
   );
+  const hist = Array.from({ length: 10 }, (_, i) =>
+    verdicts.filter((v) => Math.min(9, Math.floor((v.score ?? 0) / 10)) === i).length,
+  );
+  const histMax = Math.max(1, ...hist);
+  const pct = (n: number) => (verdicts.length ? Math.round((n / verdicts.length) * 100) : 0);
 
   return (
     <>
       <div className="topbar">
         <div className="topbar-in">
           <a className="logo" href="#top">
-            <span className="logo-mark">◉</span>
+            <span className="logo-mark"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5 20 6v6c0 5-3.4 8.1-8 9.5C7.4 20.1 4 17 4 12V6l8-3.5Z" stroke="#2fd68f" strokeWidth="1.8" strokeLinejoin="round"/><circle cx="12" cy="11" r="3.2" stroke="#f2f3f5" strokeWidth="1.8"/></svg></span>
             <span>LongTail Sentinel<small>Solana token watchdog</small></span>
           </a>
           <nav className="nav">
@@ -113,43 +118,46 @@ export default async function Home() {
             </p>
           </div>
           <aside className="hero-card">
-            <h3>How to read this page</h3>
-            <p className="big">0–100 rug-risk score</p>
+            <h3>Rug-risk score · 0–100</h3>
+            <div className="scale" aria-hidden="true" />
+            <div className="scale-lbl">
+              <span><b style={{ color: BAND_COLOR.LOW }}>LOW</b> 0–29</span>
+              <span><b style={{ color: BAND_COLOR.MEDIUM }}>MEDIUM</b> 30–59</span>
+              <span><b style={{ color: BAND_COLOR.HIGH }}>HIGH</b> 60+</span>
+            </div>
             <p>
-              Higher is riskier. <strong style={{ color: BAND_COLOR.LOW }}>LOW</strong> 0–29 ·{" "}
-              <strong style={{ color: BAND_COLOR.MEDIUM }}>MEDIUM</strong> 30–59 ·{" "}
-              <strong style={{ color: BAND_COLOR.HIGH }}>HIGH</strong> 60+. Every verdict
-              lists its reasons, links its CoinGecko source, and carries an onchain
-              memo anchor. Missing data is flagged — never invented.
+              Higher is riskier. Every verdict lists its reasons, links its
+              CoinGecko source, and carries an onchain memo anchor. Missing
+              data is flagged — never invented.
             </p>
           </aside>
         </header>
 
         {verdicts.length > 0 && (
           <section className="stats" aria-label="Agent statistics">
-            <div className="stat" style={{ ["--accent" as string]: "#38bdf8" }}>
+            <div className="stat" style={{ ["--accent" as string]: "#8b7cf6" }}>
               <div className="num">{verdicts.length}</div>
-              <div className="lbl">{verdicts.length} tokens scored</div>
+              <div className="lbl"><span className="dot" />Tokens scored</div>
               <div className="sub">from the new-pool stream</div>
             </div>
             <div className="stat" style={{ ["--accent" as string]: BAND_COLOR.HIGH }}>
-              <div className="num" style={{ color: BAND_COLOR.HIGH }}>{counts.HIGH}</div>
-              <div className="lbl">HIGH: {counts.HIGH}</div>
+              <div className="num">{counts.HIGH}</div>
+              <div className="lbl"><span className="dot" />HIGH: {counts.HIGH}</div>
               <div className="sub">score 60–100</div>
             </div>
             <div className="stat" style={{ ["--accent" as string]: BAND_COLOR.MEDIUM }}>
-              <div className="num" style={{ color: BAND_COLOR.MEDIUM }}>{counts.MEDIUM}</div>
-              <div className="lbl">MEDIUM: {counts.MEDIUM}</div>
+              <div className="num">{counts.MEDIUM}</div>
+              <div className="lbl"><span className="dot" />MEDIUM: {counts.MEDIUM}</div>
               <div className="sub">score 30–59</div>
             </div>
             <div className="stat" style={{ ["--accent" as string]: BAND_COLOR.LOW }}>
-              <div className="num" style={{ color: BAND_COLOR.LOW }}>{counts.LOW}</div>
-              <div className="lbl">LOW: {counts.LOW}</div>
+              <div className="num">{counts.LOW}</div>
+              <div className="lbl"><span className="dot" />LOW: {counts.LOW}</div>
               <div className="sub">score 0–29</div>
             </div>
-            <div className="stat" style={{ ["--accent" as string]: "#818cf8" }}>
-              <div className="num">{anchored}<span style={{ color: "#6d8099", fontSize: 26 }}>/{verdicts.length}</span></div>
-              <div className="lbl">anchored onchain</div>
+            <div className="stat" style={{ ["--accent" as string]: "#2fd68f" }}>
+              <div className="num">{anchored}<span style={{ color: "#62676d", fontSize: 18, fontWeight: 500 }}>/{verdicts.length}</span></div>
+              <div className="lbl"><span className="dot" />Anchored onchain</div>
               <div className="sub">Solana memo · devnet</div>
             </div>
           </section>
@@ -168,8 +176,9 @@ export default async function Home() {
               <h2>Highest risk right now</h2>
               <p>The riskiest verdict in the feed, with its evidence.</p>
             </div>
-            <section className="spot">
-              <div className="card gauge">
+            <section className="overview">
+              <div className="card spot">
+              <div className="gauge">
                 <Gauge score={spotlight.score} band={spotlight.band} />
                 <p className="sym">{spotlight.tokenSymbol || "?"}</p>
                 <p className="cap">
@@ -179,12 +188,14 @@ export default async function Home() {
                   {formatTimestamp(spotlight.createdAt) && <> · {formatTimestamp(spotlight.createdAt)}</>}
                 </p>
               </div>
-              <div className="card">
-                <h3 style={{ margin: "0 0 4px", fontSize: 19 }}>Why Sentinel flagged {spotlight.tokenSymbol || "this token"}</h3>
-                <p style={{ margin: 0, color: "#93a5bc", fontSize: 14 }}>
-                  Liquidity ${formatUsd(spotlight.liquidityUsd)} · FDV ${formatUsd(spotlight.fdvUsd)} ·
-                  24h vol ${formatUsd(spotlight.h24VolumeUsd)} · {formatCount(spotlight.h24Txns)} txns
-                </p>
+              <div className="spot-main">
+                <h3>Why Sentinel flagged {spotlight.tokenSymbol || "this token"}</h3>
+                <div className="spot-metrics">
+                  <div><div className="k">Liquidity</div><div className="v">${formatUsd(spotlight.liquidityUsd)}</div></div>
+                  <div><div className="k">FDV</div><div className="v">${formatUsd(spotlight.fdvUsd)}</div></div>
+                  <div><div className="k">24h volume</div><div className="v">${formatUsd(spotlight.h24VolumeUsd)}</div></div>
+                  <div><div className="k">24h txns</div><div className="v">{formatCount(spotlight.h24Txns)}</div></div>
+                </div>
                 <ul className="reasons">
                   {(Array.isArray(spotlight.reasons) ? spotlight.reasons : []).map((r, ri) => (
                     <li key={`${ri}-${r}`} className={isOkReason(r) ? "ok" : undefined}>{r}</li>
@@ -204,6 +215,34 @@ export default async function Home() {
                   )}
                 </p>
               </div>
+              </div>
+              <aside className="card dist">
+                <h3>Risk distribution</h3>
+                <p className="hint">Every scored token by band, and where scores cluster.</p>
+                <div className="dist-bar" aria-hidden="true">
+                  {(["LOW", "MEDIUM", "HIGH"] as const).map((b) => (
+                    <i key={b} style={{ width: `${pct(counts[b])}%`, background: BAND_COLOR[b] }} />
+                  ))}
+                </div>
+                <div className="dist-rows">
+                  {(["LOW", "MEDIUM", "HIGH"] as const).map((b) => (
+                    <div className="dist-row" key={b}>
+                      <span className="sw" style={{ background: BAND_COLOR[b] }} />
+                      {b}<b>{counts[b]}</b><span>{pct(counts[b])}%</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="hist" aria-hidden="true">
+                  {hist.map((n, i) => (
+                    <i key={i} style={{ height: `${Math.max(3, (n / histMax) * 100)}%` }} />
+                  ))}
+                </div>
+                <div className="hist-lbl"><span>score 0</span><span>50</span><span>100</span></div>
+                <p className="anchor-line">
+                  <b>{anchored} of {verdicts.length}</b> verdicts anchored onchain
+                  as Solana memo transactions — timestamped and auditable.
+                </p>
+              </aside>
             </section>
           </>
         )}
@@ -218,7 +257,7 @@ export default async function Home() {
               <div className="n">{i + 1}</div>
               <h3>{s.name}</h3>
               <p>{s.desc}</p>
-              <div className="pts">{s.pts} · {s.source}</div>
+              <div className="pts"><b>{s.pts}</b>{s.source}<div className="weight"><i style={{ width: `${(s.w / 25) * 100}%` }} /></div></div>
             </div>
           ))}
         </section>
